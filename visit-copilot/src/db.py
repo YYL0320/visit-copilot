@@ -755,25 +755,72 @@ def add_chunk(
         conn.close()
 
 
-def all_chunks(doc_type: str | None = None, customer_id: int | None = None) -> list[dict]:
+def all_chunks(
+    doc_type: str | None = None,
+    customer_id: int | None = None,
+    include_public: bool = False,
+    public_only: bool = False,
+    include_vec: bool = True,
+) -> list[dict]:
     """列出分块，用于检索。
 
     - doc_type：按类型过滤
-    - customer_id：按客户过滤（None 表示不限；常用于「只查某客户自己的分块」）
+    - customer_id：按客户过滤（None 表示不限客户）
+    - include_public：customer_id 有值时，是否同时带上公共分块（customer_id IS NULL）
+    - public_only：只取公共分块（知识库问答，避免把其他客户的私有纪要从库里读出来）
+    - include_vec：是否返回向量列。检索只依赖 Chroma 时关掉，可省去整表 JSON 解析
     """
     conn = _conn()
     try:
-        if customer_id is not None:
+        conds: list[str] = []
+        params: list = []
+        if public_only:
+            conds.append("customer_id IS NULL")
+        elif customer_id is not None:
+            conds.append(
+                "(customer_id IS NULL OR customer_id = ?)"
+                if include_public
+                else "customer_id = ?"
+            )
+            params.append(customer_id)
+        if doc_type:
+            conds.append("doc_type = ?")
+            params.append(doc_type)
+
+        cols = (
+            "*"
+            if include_vec
+            else "id, doc_name, doc_type, page, content, customer_id, created_at"
+        )
+        sql = f"SELECT {cols} FROM chunk"
+        if conds:
+            sql += " WHERE " + " AND ".join(conds)
+        sql += " ORDER BY id"
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+    finally:
+        conn.close()
+
+
+def chunk_vecs(ids: list[int]) -> dict[int, str]:
+    """按 id 批量取向量 JSON。
+
+    检索默认不再整表加载向量；只有向量索引缺失、需要暴力补扫少数分块时才按需取。
+    """
+    ids = [int(i) for i in ids]
+    if not ids:
+        return {}
+    conn = _conn()
+    try:
+        out: dict[int, str] = {}
+        # SQLite 的变量数有上限，按 500 一批查，避免大索引补扫时 SQL 失败
+        for start in range(0, len(ids), 500):
+            batch = ids[start : start + 500]
+            marks = ",".join("?" * len(batch))
             rows = conn.execute(
-                "SELECT * FROM chunk WHERE customer_id = ? ORDER BY id", (customer_id,)
+                f"SELECT id, vec FROM chunk WHERE id IN ({marks})", tuple(batch)
             ).fetchall()
-        elif doc_type:
-            rows = conn.execute(
-                "SELECT * FROM chunk WHERE doc_type = ? ORDER BY id", (doc_type,)
-            ).fetchall()
-        else:
-            rows = conn.execute("SELECT * FROM chunk ORDER BY id").fetchall()
-        return [dict(r) for r in rows]
+            out.update({int(r["id"]): r["vec"] or "" for r in rows})
+        return out
     finally:
         conn.close()
 

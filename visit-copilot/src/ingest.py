@@ -194,13 +194,25 @@ def ingest_file(path: Path, doc_type: str = "other") -> int:
         else:
             pieces += [(page, p) for p in _chunk_text(content)]
 
-    # 重建前先清掉旧分块（SQLite + Chroma 成对删除）
-    index_sync.delete_document(doc_name)
+    # 空文件 / 扫描版 PDF 解析不出文字：宁可报错并保留原索引，也不能把旧块删空
+    if not pieces:
+        raise ValueError(
+            "文档没有解析出任何文本（可能是空文件或扫描版 PDF），已保留原有索引"
+        )
+
+    # 向量空间保护：库里已有 bge 索引、但当前模型加载失败降级为 hash 时，
+    # 写入会让两种向量混在一起。放在删除旧块之前，避免「删了又写不进去」。
+    index_sync.ensure_write_signature()
 
     # 入库的正文统一带上「文档 · 章节」前缀，向量也按带前缀的文本计算，
     # 保证「向量表达的内容」与「喂给模型的内容」是同一份。
     texts = [_with_context(doc_name, page, piece) for page, piece in pieces]
     vecs = embed_many(texts)
+    if len(vecs) != len(texts):
+        raise RuntimeError(f"向量化结果数量不匹配：{len(vecs)} != {len(texts)}")
+
+    # 新向量全部就绪后才重建：先清旧块（SQLite + Chroma 成对删除），再写新块
+    index_sync.delete_document(doc_name)
     index_sync.add_chunks(
         [
             {

@@ -91,7 +91,10 @@ def _bm25_search(query: str, chunks: list[dict], top: int) -> list[tuple[int, fl
             idf = math.log((n - df[term] + 0.5) / (df[term] + 0.5) + 1.0)
             denom = f + k1 * (1 - b + b * doc_len[i] / avg_len)
             score += idf * (f * (k1 + 1)) / denom
-        scores.append((i, score))
+        # 只保留真正命中的块：0 分说明查询词一个都没出现。若把 0 分块也交给
+        # RRF，它们会白拿排名加分，把向量召回的好结果挤出候选集。
+        if score > 0:
+            scores.append((i, score))
 
     scores.sort(key=lambda x: x[1], reverse=True)
     return scores[:top]
@@ -114,16 +117,33 @@ def _rrf_merge(ranked_lists: list[list[tuple[int, float]]], top: int) -> list[in
 
 
 def _load_chunks(doc_type: str | None, customer_id: int | None) -> list[dict]:
-    """加载本次检索的候选分块（SQLite 侧）。
+    """加载本次检索的候选分块（SQLite 侧，已按范围过滤）。
 
-    - customer_id 为 None：**只取公共分块**（知识库问答）。此前会捎带所有客户的私有
-      纪要，属于跨客户泄漏，这里统一收紧。
+    - customer_id 为 None：**只取公共分块**（知识库问答）。此前会先把所有客户的
+      私有纪要读进内存再筛掉，既慢又没必要。
     - customer_id 有值：该客户私有分块 + 公共分块。
+
+    向量索引可用时不再读取 `vec` 列（体积最大）；只有索引滞后、需要暴力补扫
+    的少数块才用 `db.chunk_vecs()` 按需取。
     """
-    rows = db.all_chunks(doc_type=doc_type)
-    if customer_id is None:
-        return [c for c in rows if c.get("customer_id") is None]
-    return [c for c in rows if c.get("customer_id") in (None, customer_id)]
+    use_store = vector_store.available()
+    return db.all_chunks(
+        doc_type=doc_type,
+        customer_id=customer_id,
+        include_public=customer_id is not None,
+        public_only=customer_id is None,
+        include_vec=not use_store,
+    )
+
+
+def _ensure_vecs(chunks: list[dict], indices: list[int]) -> None:
+    """给缺少向量列的分块按需补上 `vec`（只查这批 id，不整表加载）。"""
+    missing = [i for i in indices if not chunks[i].get("vec")]
+    if not missing:
+        return
+    vecs = db.chunk_vecs([chunks[i]["id"] for i in missing])
+    for i in missing:
+        chunks[i]["vec"] = vecs.get(chunks[i]["id"], "")
 
 
 def _vec_rank_store(
@@ -153,6 +173,7 @@ def _vec_rank_store(
     missing = [i for i in range(len(chunks)) if i not in covered]
     if not missing:
         return ranked
+    _ensure_vecs(chunks, missing)
     extra = [
         (missing[i], s)
         for i, s in _vector_search(qv, [chunks[i] for i in missing], _VEC_TOP)
@@ -223,13 +244,19 @@ def search(
     candidate_n = min(len(chunks), max(top_k * 3, _VEC_TOP))
     merged = _rrf_merge([vec_rank, bm25_rank], candidate_n)
 
+    # 仅被 BM25 召回的块需要向量来展示相似度；按需补取，避免整表加载。
+    # 指纹不一致时向量空间不可比，宁可不显示相似度，也不展示噪声分数。
+    vec_usable = bool(qv) and index_sync.vector_space_ok()
+    if vec_usable:
+        _ensure_vecs(chunks, merged)
+
     candidates = []
     for idx in merged:
         c = chunks[idx]
         sim = sims.get(idx)
         if sim is None:
             # 仅被 BM25 召回的块：用库里的向量补算相似度，供界面展示
-            if qv and c.get("vec"):
+            if vec_usable and c.get("vec"):
                 try:
                     sim = _cosine(qv, json.loads(c["vec"]))
                 except (json.JSONDecodeError, TypeError):

@@ -29,6 +29,31 @@ SIG_KEY = "index_embedding_signature"
 BACKEND_KEY = "index_embedding_backend"
 
 
+def ensure_write_signature() -> None:
+    """写入前的向量空间保护：已有索引与当前 embedding 不一致时拒绝写入。
+
+    触发场景：
+    - bge 加载失败，后端临时降级为 hash；
+    - 换了 embedding 模型但还没重建索引。
+
+    此时新分块会写成另一种向量，与库里旧块的向量混在同一索引里，余弦相似度
+    会变成噪声且不报错。入库、画像/纪要/简报同步都必须先过这一关；
+    `rebuild_index` 本身不调用它——重建正是用来迁移向量空间的。
+    """
+    stored = stored_signature()
+    if not stored:
+        return
+    if int(db.chunk_stats().get("chunk_count") or 0) == 0:
+        return
+    current = embedding_signature()
+    if stored != current:
+        raise RuntimeError(
+            f"当前向量空间为「{current}」，但已有索引由「{stored}」生成。"
+            "继续写入会混合两种向量、让检索失真，已拒绝本次写入；"
+            "请先重建向量索引（或恢复原模型）后重试。"
+        )
+
+
 def _vec_json(vec: list[float]) -> str:
     return json.dumps(vec, ensure_ascii=False)
 
@@ -55,6 +80,7 @@ def add_chunk(
     customer_id: int | None = None,
 ) -> int:
     """写入一个分块（SQLite + Chroma），返回 chunk id。"""
+    ensure_write_signature()
     if vec is None:
         vec = embed_document(content)
     doc_id = db.add_chunk(
@@ -72,6 +98,7 @@ def add_chunks(items: list[dict]) -> list[int]:
     if not items:
         return []
 
+    ensure_write_signature()
     ids: list[int] = []
     rows: list[dict] = []
     for it in items:
@@ -223,6 +250,7 @@ def _visit_texts(v: dict) -> list[tuple[str, str]]:
 
 def sync_customer_profile(customer: dict) -> int:
     """重建某客户的画像分块（删旧写新），返回写入块数。"""
+    ensure_write_signature()
     cid = int(customer["id"])
     doc = profile_doc_name(cid)
     delete_document(doc)
@@ -243,6 +271,7 @@ def sync_customer_profile(customer: dict) -> int:
 
 def sync_visit_notes(visit: dict) -> int:
     """重建某条拜访记录的纪要分块（删旧写新），返回写入块数。"""
+    ensure_write_signature()
     vid = int(visit["id"])
     cid = int(visit["customer_id"])
     doc = visit_doc_name(vid)
@@ -322,6 +351,7 @@ def _brief_texts(brief: dict) -> list[tuple[str, str]]:
 
 def sync_brief_notes(brief: dict) -> int:
     """重建某份拜访简报的分块（删旧写新），返回写入块数。"""
+    ensure_write_signature()
     bid = int(brief["id"])
     cid = int(brief["customer_id"])
     doc = brief_doc_name(bid)
