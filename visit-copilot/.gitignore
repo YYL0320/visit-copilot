@@ -1,0 +1,21 @@
+# 密钥与本地数据
+.env
+data/audit/
+data/chroma/
+data/*.db
+data/*.db.bak*
+data/*.sqlite
+data/*.json
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+
+# 其他
+.DS_Store
+*.log

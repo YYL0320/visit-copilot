@@ -1,0 +1,16 @@
+# 工具生成的本地目录（不提交）
+.workbuddy/
+.zcode/
+.screenshots/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+
+# 日志
+*.log
