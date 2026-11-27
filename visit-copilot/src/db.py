@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS visit (
     raw_text TEXT,                      -- 原始记录（原样保存，不改写）
     created_at TEXT NOT NULL,
     updated_at TEXT,                    -- 最后修改时间（编辑过才有）
+    edited INTEGER NOT NULL DEFAULT 0,  -- 是否被用户手动编辑过（采纳率指标）
     FOREIGN KEY (customer_id) REFERENCES customer(id)
 );
 
@@ -88,6 +89,7 @@ CREATE TABLE IF NOT EXISTS brief (
     content TEXT NOT NULL,              -- 简报内容（JSON 字符串，结构同模型输出）
     created_at TEXT NOT NULL,
     updated_at TEXT,                    -- 最后修改时间（编辑过才有）
+    edited INTEGER NOT NULL DEFAULT 0,  -- 是否被用户手动编辑过（采纳率指标）
     FOREIGN KEY (customer_id) REFERENCES customer(id)
 );
 
@@ -182,6 +184,12 @@ def _migrate(conn: sqlite3.Connection) -> None:
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(visit)").fetchall()}
     if "updated_at" not in cols:
         conn.execute("ALTER TABLE visit ADD COLUMN updated_at TEXT")
+    if "edited" not in cols:
+        conn.execute("ALTER TABLE visit ADD COLUMN edited INTEGER NOT NULL DEFAULT 0")
+
+    brief_cols = {r["name"] for r in conn.execute("PRAGMA table_info(brief)").fetchall()}
+    if "edited" not in brief_cols:
+        conn.execute("ALTER TABLE brief ADD COLUMN edited INTEGER NOT NULL DEFAULT 0")
 
     chunk_cols = {r["name"] for r in conn.execute("PRAGMA table_info(chunk)").fetchall()}
     if "customer_id" not in chunk_cols:
@@ -579,7 +587,7 @@ def update_visit(visit_id: int, **fields) -> None:
     values = list(allowed.values()) + [_now(), visit_id]
     conn = _conn()
     try:
-        conn.execute(f"UPDATE visit SET {sets}, updated_at=? WHERE id=?", values)
+        conn.execute(f"UPDATE visit SET {sets}, updated_at=?, edited=1 WHERE id=?", values)
         conn.commit()
     finally:
         conn.close()
@@ -665,7 +673,7 @@ def update_brief(brief_id: int, content: str) -> None:
     conn = _conn()
     try:
         conn.execute(
-            "UPDATE brief SET content = ?, updated_at = ? WHERE id = ?",
+            "UPDATE brief SET content = ?, updated_at = ?, edited = 1 WHERE id = ?",
             (content, _now(), brief_id),
         )
         conn.commit()
@@ -1634,6 +1642,89 @@ def overview_metrics(owner_ids=None) -> dict:
         "covered": covered,
         "coverage": round(covered / total, 3) if total else 0.0,
     }
+
+
+def adoption_rate(owner_ids=None) -> dict:
+    """采纳率：被编辑后保存的简报/纪要占比（edited=1 / 总数）。
+
+    口径见 product/metrics/tracking-spec.md（目标 ≥60%）。
+    """
+    where, params = _owner_where(owner_ids, "c")
+    conn = _conn()
+    try:
+        brief = conn.execute(
+            "SELECT COUNT(*) AS total, COALESCE(SUM(edited), 0) AS edited "
+            f"FROM brief b JOIN customer c ON c.id = b.customer_id WHERE 1=1{where}",
+            params,
+        ).fetchone()
+        visit = conn.execute(
+            "SELECT COUNT(*) AS total, COALESCE(SUM(edited), 0) AS edited "
+            f"FROM visit v JOIN customer c ON c.id = v.customer_id WHERE 1=1{where}",
+            params,
+        ).fetchone()
+    finally:
+        conn.close()
+
+    def _r(row) -> dict:
+        total = int(row["total"] or 0)
+        edited = int(row["edited"] or 0)
+        return {
+            "total": total,
+            "edited": edited,
+            "rate": round(edited / total, 3) if total else 0.0,
+        }
+
+    return {"brief": _r(brief), "visit": _r(visit)}
+
+
+def weekly_time_saved(owner_ids=None, weeks: int = 8) -> list[dict]:
+    """北极星指标：按周统计简报/纪要生成次数，套省时基准算周省时。
+
+    省时基准（tracking-spec）：简报 45min、纪要 17min（取中值）。
+    返回按周正序的 [{week_start, week_end, briefs, visits, hours_saved}]。
+    """
+    weeks = max(1, min(int(weeks), 52))
+    where, params = _owner_where(owner_ids, "c")
+    conn = _conn()
+    try:
+        brief_rows = conn.execute(
+            "SELECT substr(b.created_at, 1, 10) AS d, COUNT(*) AS c "
+            f"FROM brief b JOIN customer c ON c.id = b.customer_id "
+            f"WHERE 1=1{where} GROUP BY substr(b.created_at, 1, 10)",
+            params,
+        ).fetchall()
+        visit_rows = conn.execute(
+            "SELECT substr(v.created_at, 1, 10) AS d, COUNT(*) AS c "
+            f"FROM visit v JOIN customer c ON c.id = v.customer_id "
+            f"WHERE 1=1{where} GROUP BY substr(v.created_at, 1, 10)",
+            params,
+        ).fetchall()
+    finally:
+        conn.close()
+
+    brief_by_day = {r["d"]: int(r["c"]) for r in brief_rows}
+    visit_by_day = {r["d"]: int(r["c"]) for r in visit_rows}
+
+    today = date.today()
+    this_monday = today - timedelta(days=today.weekday())
+    out: list[dict] = []
+    for i in range(weeks):
+        week_start = this_monday - timedelta(weeks=weeks - 1 - i)
+        week_end = week_start + timedelta(days=6)
+        briefs = visits = 0
+        for j in range(7):
+            d = (week_start + timedelta(days=j)).isoformat()
+            briefs += brief_by_day.get(d, 0)
+            visits += visit_by_day.get(d, 0)
+        hours = (briefs * 45 + visits * 17) / 60.0
+        out.append({
+            "week_start": week_start.isoformat(),
+            "week_end": week_end.isoformat(),
+            "briefs": briefs,
+            "visits": visits,
+            "hours_saved": round(hours, 1),
+        })
+    return out
 
 
 # ---- 经理点评 visit_comment ----

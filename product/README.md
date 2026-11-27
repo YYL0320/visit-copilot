@@ -28,6 +28,6 @@ A 洞察 ──► B 决策 ──► C 表达 ──► D 增长与验证
 
 ## 当前状态
 
-- 产品阶段：已实现 MVP（对应 PRD v1.0）。
+- 产品阶段：已实现 MVP + 多项超 MVP 能力（语义向量 + ChromaDB + rerank、实时 ASR、多角色 + 数据隔离、Function Calling Agent；详见 [roadmap](roadmap/roadmap.md)）。
 - 账本建立日期：2026-11-18（本次为一次性补齐历史决策留痕）。
 - 决策账本入口：见 [`decisions/INDEX.md`](decisions/INDEX.md)。

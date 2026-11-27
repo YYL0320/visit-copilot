@@ -77,6 +77,7 @@ def _audit(
     usage: dict | None,
     cost: float,
     elapsed_ms: int | None = None,
+    started: float | None = None,
 ) -> None:
     """写审计日志到 data/audit/*.jsonl（不含敏感原始内容，仅存摘要）。"""
     settings = get_settings()
@@ -85,6 +86,10 @@ def _audit(
     path = settings.audit_dir / f"{day}.jsonl"
     entry = {
         "ts": datetime.now().isoformat(timespec="seconds"),
+        "start_ts": (
+            datetime.fromtimestamp(started).isoformat(timespec="milliseconds")
+            if started else None
+        ),
         "module": module,
         "model": model,
         "messages_len": len(messages),
@@ -92,7 +97,7 @@ def _audit(
         "result_chars": len(result),
         "usage": usage,
         "cost": cost,
-        "elapsed_ms": elapsed_ms,
+        "latency_ms": elapsed_ms,
     }
     try:
         with path.open("a", encoding="utf-8") as f:
@@ -123,7 +128,7 @@ def chat(messages: list[dict], temperature: float = 0.3, module: str = "chat") -
     elapsed = int((time.time() - started) * 1000)
     result = resp.choices[0].message.content or ""
     usage = resp.usage.model_dump() if resp.usage else None
-    _audit(module, settings.llm_model, messages, result, usage, _cost(usage), elapsed)
+    _audit(module, settings.llm_model, messages, result, usage, _cost(usage), elapsed, started)
     logger.info(f"[{module}] 完成 {elapsed}ms，输出 {len(result)} 字")
     return result
 
@@ -159,7 +164,7 @@ def chat_with_tools(messages: list[dict], tools: list[dict], module: str = "agen
     result_repr = (m.content or "") + (
         f" [请求调用 {len(m.tool_calls)} 个工具]" if m.tool_calls else ""
     )
-    _audit(module, settings.llm_model, messages, result_repr, usage, _cost(usage), elapsed)
+    _audit(module, settings.llm_model, messages, result_repr, usage, _cost(usage), elapsed, started)
     return _msg_to_dict(m)
 
 
@@ -201,7 +206,7 @@ def json_call(messages: list[dict], module: str = "json_call") -> dict:
     elapsed = int((time.time() - started) * 1000)
     content = resp.choices[0].message.content or ""
     usage = resp.usage.model_dump() if resp.usage else None
-    _audit(module, settings.llm_model, messages, content, usage, _cost(usage), elapsed)
+    _audit(module, settings.llm_model, messages, content, usage, _cost(usage), elapsed, started)
     try:
         return json.loads(content)
     except json.JSONDecodeError:
@@ -219,3 +224,38 @@ def _cost(usage: dict | None) -> float:
     prompt_tokens = usage.get("prompt_tokens", 0)
     completion_tokens = usage.get("completion_tokens", 0)
     return prompt_tokens * 1e-6 + completion_tokens * 2e-6
+
+
+def recent_latency_stats(n: int = 100) -> dict | None:
+    """从最近几天的审计日志里统计模型调用时延（avg / p95 / 条数）。
+
+    兼容历史字段 `elapsed_ms` 与新的 `latency_ms`。无数据返回 None。
+    用于首页时延指标展示（口径见 product/metrics/tracking-spec.md）。
+    """
+    settings = get_settings()
+    latencies: list[int] = []
+    for path in sorted(settings.audit_dir.glob("*.jsonl"), reverse=True):
+        if len(latencies) >= n:
+            break
+        try:
+            for line in path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                row = json.loads(line)
+                v = row.get("latency_ms", row.get("elapsed_ms"))
+                if isinstance(v, (int, float)):
+                    latencies.append(int(v))
+                if len(latencies) >= n:
+                    break
+        except (OSError, json.JSONDecodeError):
+            continue
+    if not latencies:
+        return None
+    latencies.sort()
+    p95 = latencies[int(len(latencies) * 0.95) - 1] if len(latencies) >= 2 else latencies[-1]
+    return {
+        "n": len(latencies),
+        "avg_ms": round(sum(latencies) / len(latencies)),
+        "p95_ms": p95,
+    }

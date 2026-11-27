@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 
 import streamlit as st
 
-from src import db
+from src import db, llm
 from src.config import get_settings
 
 from src.ui import session
@@ -141,6 +141,54 @@ def page_home():
     c2.metric("拜访记录", db.count_visits(owner_ids=scope))
     c3.metric("拜访简报", db.count_briefs(owner_ids=scope))
     c4.metric("向量库分块", stats["chunk_count"])
+
+    st.write("")
+
+    # 产品指标看板（口径见 product/metrics/tracking-spec.md）
+    _html("""
+        <div style="font-size:1rem;font-weight:600;color:#1c2a32;margin:.5rem 0">
+          📊 产品指标
+        </div>
+        """)
+
+    weeks = db.weekly_time_saved(scope, weeks=1)
+    this_week = weeks[-1] if weeks else None
+    adoption = db.adoption_rate(scope)
+    latency = llm.recent_latency_stats()
+
+    m1, m2, m3, m4 = st.columns(4)
+    if this_week:
+        m1.metric(
+            "本周省时",
+            f"{this_week['hours_saved']:.1f} h",
+            f"简报 {this_week['briefs']} · 纪要 {this_week['visits']}",
+        )
+    else:
+        m1.metric("本周省时", "—", "暂无生成记录")
+    m2.metric(
+        "简报采纳率",
+        f"{adoption['brief']['rate'] * 100:.0f}%",
+        f"{adoption['brief']['edited']}/{adoption['brief']['total']} 已编辑",
+    )
+    m3.metric(
+        "纪要采纳率",
+        f"{adoption['visit']['rate'] * 100:.0f}%",
+        f"{adoption['visit']['edited']}/{adoption['visit']['total']} 已编辑",
+    )
+    if latency:
+        m4.metric(
+            "生成时延(P95)",
+            f"{latency['p95_ms'] / 1000:.1f}s",
+            f"平均 {latency['avg_ms'] / 1000:.1f}s · {latency['n']} 次调用",
+        )
+    else:
+        m4.metric("生成时延(P95)", "—", "暂无审计数据")
+
+    st.caption(
+        "溯源率 / 保真度：跑 `python scripts/eval_traceability.py` 与 "
+        "`python scripts/eval_fidelity.py` 得到（需知识库入库 + API Key）。"
+        "省时基准 = 简报 45min、纪要 17min（取中值）。"
+    )
 
     st.write("")
 
