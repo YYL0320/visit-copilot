@@ -7,6 +7,8 @@ pydantic-settings>=2.2
 openai>=1.30,<2
 httpx>=0.23,<1
 streamlit>=1.35
+# HTTP 服务层（src/api.py）：uvicorn 启动，SSE 用 StreamingResponse 手写帧
+fastapi>=0.110,<1
 loguru>=0.7
 python-dotenv>=1.0
 

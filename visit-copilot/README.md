@@ -171,6 +171,7 @@ python -m streamlit run app.py
 | `python scripts/eval_retrieval.py` | 检索效果评估（BM25 / 向量 / 混合 / 混合+精排 消融对比） | 调了检索参数后，或需要量化结论 |
 | `python scripts/eval_traceability.py` | 答案可溯源率（30 题，判定答案是否带已入库文档引用） | 改了问答 prompt / 检索后 |
 | `python scripts/eval_fidelity.py` | 原始记录保真度（上传文件 vs「显示原始记录」逐字比对） | 改了读文件逻辑后 |
+| `python scripts/api_smoke.py` | HTTP 服务层冒烟（鉴权、数据隔离、错误映射，用临时数据目录） | 改了 `src/api.py` / `security.py` 后 |
 
 `eval_retrieval.py` 用固定标注集（18 条，分「语义改写 / 术语 / 长句」三类）输出 Recall@5、
 MRR@10、nDCG@5，并给出相对 BM25 的提升幅度；`--verbose` 看逐条明细，`--json` 出机器可读结果，
@@ -192,6 +193,57 @@ MRR@10、nDCG@5，并给出相对 BM25 的提升幅度；`--verbose` 看逐条�
 
 音频只在内存里切段转写，**不落盘、不入库**；只有转写文字会进入「原始记录」，
 再由你确认是否生成纪要。麦克风权限由浏览器弹窗询问，拒绝后需要到浏览器站点设置里重新允许。
+
+### HTTP API（服务层）
+
+Streamlit 之外，同一套业务逻辑也暴露为 HTTP 接口，便于脚本调用、自动化测试与后续前后端分离。
+Streamlit 页面仍直接调用 `service`，两套入口共用数据与权限规则。
+
+启动：
+
+```bash
+cd visit-copilot
+python -m uvicorn src.api:app --port 8000 --reload
+```
+
+打开 `http://127.0.0.1:8000/docs` 看交互式文档。首次启动需要 `pip install -r requirements.txt`（新增 `fastapi`）。
+
+| 方法 | 路径 | 说明 | 权限 |
+|---|---|---|---|
+| GET | `/health` | 健康检查 | 公开 |
+| POST | `/auth/login` | 账号密码换 Bearer 令牌 | 公开 |
+| GET | `/me` | 当前账号与数据范围 | 登录 |
+| GET | `/customers` | 客户列表（按 `scope_for` 过滤） | 登录 |
+| POST | `/customers` | 新建/更新客户并同步画像 | 代表 / 管理员 |
+| GET | `/customers/{id}` | 客户详情（越权与不存在都返回 404） | 登录 |
+| POST | `/visits/brief` | 生成拜访简报并保存 | 登录 |
+| POST | `/visits/brief/stream` | 同上，SSE 推阶段事件 | 登录 |
+| POST | `/visits/minutes` | 生成拜访纪要并写入档案 | 登录 |
+| POST | `/visits/minutes/stream` | 同上，SSE 推阶段事件 | 登录 |
+| GET | `/kb/search` | 混合检索（`q`、`top_k`、`customer_id`、`doc_type`） | 登录 |
+| POST | `/kb/ingest` | 上传 md/txt 入库 | 管理员 |
+
+```bash
+# 1) 换令牌
+curl -X POST http://127.0.0.1:8000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"rep","password":"123456"}'
+
+# 2) 带令牌查客户
+curl http://127.0.0.1:8000/customers -H "Authorization: Bearer <token>"
+
+# 3) 流式生成纪要（-N 关闭缓冲，看到 stage → result 事件）
+curl -N -X POST http://127.0.0.1:8000/visits/minutes/stream \
+  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+  -d '{"customer_id":1,"raw_text":"今天拜访张主任，重点讨论了新适应症"}'
+```
+
+说明：
+
+- 令牌是 HMAC-SHA256 签名的 `base64url(payload).签名`，不是 JWT；有效期由 `API_TOKEN_TTL` 控制（默认 24 小时）。
+- `API_SECRET_KEY` 留空时每次启动随机生成，重启后旧令牌全部失效；多进程部署或需要长期令牌时请显式配置。
+- 没有配置 `DEEPSEEK_API_KEY` 时，生成类端点返回 **502**（离线降级提示），不会返回 500。
+- SSE 事件：`stage`（`retrieving` / `generating`）、`result`、`error`；空闲 15 秒发一行注释帧保活。
 
 ### 常见问题
 

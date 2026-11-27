@@ -271,7 +271,9 @@ PRD 定了 5 个指标（北极星 + 4 个护栏/采纳），但 `metrics/tracki
   - [x] 1.5.2 案例式 README（根 README + visit-copilot README，含真实指标与截图）
   - [x] 1.5.3 技术博客（`docs/blog/hybrid-retrieval.md`，消融数据来自 `eval_retrieval.py`）
   - [x] 1.5.4 仓库整理（LICENSE、badges、根 README、忽略 secrets、新增截图）
-- [ ] Phase 2.1 FastAPI 后端 + 前后端分离
+- [x] Phase 2.1 FastAPI 后端 + 前后端分离
+  - 说明：服务层已完成（`src/api.py`、`src/schemas.py`、`src/security.py`，Token 鉴权 + 角色隔离 + SSE 阶段事件 +
+    `scripts/api_smoke.py`）；**Streamlit 仍直调 service**，前后端分离留到需要时再做
 - [ ] Phase 2.2 结构化输出
 - [ ] Phase 3.1 LLM 可观测性
 - [ ] Phase 3.2 评测工程化

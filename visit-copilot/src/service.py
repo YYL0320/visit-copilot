@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 
 from . import db, index_sync, rag
 from .llm import json_call
@@ -12,11 +13,16 @@ from .prompts.brief import build_brief_prompt
 from .prompts.minutes import build_minutes_prompt
 
 
-def generate_brief(customer_id: int, visit_ids: list[int] | None = None) -> dict:
+def generate_brief(
+    customer_id: int,
+    visit_ids: list[int] | None = None,
+    on_stage: Callable[[str], None] | None = None,
+) -> dict:
     """生成拜访简报并保存。
 
     流程：取客户 + 每次拜访记录（默认最近3次，可指定）→ 检索知识库 → 组 prompt → 调模型 → 写入 brief 表。
     - visit_ids：本次要参考拜访记录 id 列表；不传则取最近 3 次
+    - on_stage：可选的进度回调（HTTP 接口用于 SSE 阶段事件），只报阶段名，不参与业务
     返回 {customer, brief, brief_id, refs}。
     """
     customer = db.get_customer(customer_id)
@@ -31,9 +37,11 @@ def generate_brief(customer_id: int, visit_ids: list[int] | None = None) -> dict
         visits = db.list_visits(customer_id, limit=3)
 
     # 检索知识库：按客户隔离 —— 用客户关注点 + 名称作为查询，只在该客户自己的增量分块 + 知识库公共分块里搜
+    _stage(on_stage, "retrieving")
     query = (customer.get("focus") or "") + " " + (customer.get("name") or "")
     refs = rag.search(query, top_k=5, customer_id=customer_id)
 
+    _stage(on_stage, "generating")
     messages = build_brief_prompt(customer, visits, refs)
     result = json_call(messages, module="brief")
     if not isinstance(result, dict) or "error" in result or not result:
@@ -67,12 +75,14 @@ def generate_minutes(
     visit_date: str | None = None,
     mode: str | None = None,
     history_visit_ids: list[int] | None = None,
+    on_stage: Callable[[str], None] | None = None,
 ) -> dict:
     """生成拜访纪要并写入档案。
 
     流程：按需取历史记录 → 组 prompt → 调模型 → 写入 visit 表。
     - visit_date/mode 不传时分别取今天与「线下拜访」
     - history_visit_ids：本次生成时要参考的历史记录，仅作为上下文
+    - on_stage：可选的进度回调（HTTP 接口用于 SSE 阶段事件）
     - 原始文本原样入库，不做任何改写
     """
     history: list[dict] = []
@@ -81,6 +91,7 @@ def generate_minutes(
         if v:
             history.append(v)
 
+    _stage(on_stage, "generating")
     messages = build_minutes_prompt(raw_text, history)
     result = json_call(messages, module="minutes")
     if not isinstance(result, dict) or "error" in result or not result:
@@ -204,6 +215,16 @@ def sync_visit_chunk(visit_id: int) -> None:
         index_sync.sync_visit_notes(v)
     except Exception as e:  # 检索索引不同步不影响记录已保存
         logger.warning(f"拜访纪要 #{visit_id} 检索分块同步失败: {e}")
+
+
+def _stage(cb: Callable[[str], None] | None, name: str) -> None:
+    """上报阶段名；回调异常一律吞掉，进度提示不能影响生成主流程。"""
+    if not cb:
+        return
+    try:
+        cb(name)
+    except Exception:
+        pass
 
 
 def _today() -> str:

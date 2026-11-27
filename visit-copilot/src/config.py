@@ -78,6 +78,11 @@ class Settings(BaseSettings):
     asr_min_rms: float = 0.002
     asr_timeout: float = 30.0
 
+    # HTTP API（src/api.py）：令牌签名密钥与有效期
+    # 留空则启动时随机生成，重启后旧令牌失效，只适合本地临时调试
+    api_secret_key: str = ""
+    api_token_ttl: int = 86400
+
     # 待办提醒：到期前 N 天开始提醒（默认 7）
     todo_remind_days: int = 7
 
