@@ -1,0 +1,10 @@
+# 仓库根：Streamlit Community Cloud 入口（streamlit_app.py）用的轻量依赖。
+# 本地完整功能（bge 语义向量 / ChromaDB / 实时录音）请用 visit-copilot/requirements.txt。
+pydantic>=2.6
+pydantic-settings>=2.2
+# openai 3.x 依赖 httpx2，与 httpx 的 decompress 接口冲突，锁 1.x
+openai>=1.30,<2
+httpx>=0.23,<1
+streamlit>=1.35
+loguru>=0.7
+python-dotenv>=1.0

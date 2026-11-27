@@ -1,6 +1,40 @@
 # 智能拜访工作台（VisitCopilot）
 
-给医药团队用的智能拜访工作台——拜访前 5 分钟出简报，拜访后 3 分钟出纪要，记录自动归入客户档案，答案可溯源。
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](../LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Streamlit](https://img.shields.io/badge/Streamlit-App-FF4B4B?logo=streamlit&logoColor=white)](https://streamlit.io/)
+
+> 给医药代表的拜访 Copilot：拜访前 5 分钟出简报，拜访后 3 分钟出纪要，
+> 记录自动归入客户档案，知识问答的每条答案都能追溯回原文。
+
+**Live demo**：部署中（见 [`../docs/deploy-streamlit-cloud.md`](../docs/deploy-streamlit-cloud.md)）。
+
+## 项目速览（问题 → 方案 → 可测结果）
+
+**问题**：医药代表拜访前没时间准备、拜访后不想写记录；通用 CRM 服务的是管理者，
+不是代表当下的工作流。
+
+**方案**：单机可运行的多角色应用——拜访简报 / 拜访复盘 / 客户档案 / 智能问答 /
+知识库，三角色按 `owner_id` 做数据隔离，经理只看频次、不看沟通内容。
+
+**结果**（本机真实运行，口径见 [`../product/metrics/tracking-spec.md`](../product/metrics/tracking-spec.md)）：
+
+| 指标 | 结果 | 复现 |
+|---|---|---|
+| 检索 Recall@5 | BM25 86.1% → 混合检索 **94.4%** | `python scripts/eval_retrieval.py` |
+| 口语化改写 Recall@5 | 81.3% → **100%** | 同上（paraphrase 类） |
+| 答案可溯源率 | **96.7%（29/30）** | `python scripts/eval_traceability.py` |
+| 原始记录保真度 | **100%** | `python scripts/eval_fidelity.py` |
+| 问答时延 | P95 2.1s / 平均 1.24s（n=79） | `src/llm.py` 审计日志 + 首页看板 |
+| 周省时（演示数据） | 9.3 小时（2026-11-16 当周） | 首页看板；基准 简报 45min / 纪要 17min |
+
+> 一个诚实的负结果：18 条小样本上 `hybrid + rerank`（91.7%）没有超过 `hybrid`（94.4%），
+> 因此 rerank 默认关闭、保留为可选。评测过程见
+> [`../docs/blog/hybrid-retrieval.md`](../docs/blog/hybrid-retrieval.md)。
+
+| 代表工作台 | 可溯源问答 |
+|---|---|
+| ![代表工作台](../docs/images/02-home-rep.png) | ![智能问答](../docs/images/03-chat.png) |
 
 ## 产品定位
 
@@ -54,6 +88,8 @@ visit-copilot/
 │  ├─ todos.py             # 待办解析/序列化（含完成状态）
 │  ├─ theme.py             # 页面样式注入
 │  ├─ asr.py               # 语音转写（云端分段 + 实时录音会话）
+│  ├─ bootstrap.py         # 云端首次启动引导（演示数据 / 知识库幂等补齐）
+│  ├─ demo_data.py         # 演示数据定义（seed_demo 与 bootstrap 共用）
 │  ├─ prompts/             # 版本化 prompt（brief/minutes/qa）
 │  ├─ ui/                  # 界面层（Streamlit）
 │  │  ├─ core.py           # 会话状态、闪现提示、日期解析、就地编辑 CSS、常量
@@ -70,8 +106,12 @@ visit-copilot/
    ├─ backfill_private_chunks.py # 回填客户画像 / 拜访纪要分块
    ├─ add_chunk_context.py # 给存量分块补「文档 · 章节」上下文前缀
    ├─ inspect_db.py        # 只读查看数据库内容（表清单 / 表数据 / 自定义 SQL）
-   └─ eval_retrieval.py    # 检索效果评估（Recall@5 / MRR@10 / nDCG@5）
+   ├─ eval_retrieval.py    # 检索效果评估（Recall@5 / MRR@10 / nDCG@5）
+   ├─ eval_traceability.py # 答案可溯源率（30 题，目标 ≥90%）
+   └─ eval_fidelity.py     # 原始记录保真度（上传 vs 显示逐字比对）
 ```
+
+> 云端入口在仓库根的 `streamlit_app.py`（轻量依赖，见 [`../docs/deploy-streamlit-cloud.md`](../docs/deploy-streamlit-cloud.md)）。
 
 ## 快速上手
 
@@ -120,19 +160,24 @@ python -m streamlit run app.py
 「管理人员 → 账号管理」里操作；升级前录入的客户会自动划给默认代表 `rep`，可在
 客户档案里改「归属代表」。
 
-### 三个脚本分别干什么
+### 常用脚本
 
 | 命令 | 作用 | 什么时候跑 |
 |---|---|---|
 | `start.bat` / `python -m streamlit run app.py` | 启动界面 | 每次使用 |
-| `python scripts/seed_demo.py` | 写入 3 个演示客户和拜访记录（会清空业务数据，不动知识库） | 首次 / 想重置演示数据 |
+| `python scripts/seed_demo.py` | 写入 3 个演示客户和拜访记录（会清空业务数据，不动知识库；自动挂到 `rep` 名下） | 首次 / 想重置演示数据 |
 | `python scripts/reindex.py` | 把 `data/docs/` 下的资料解析入库，重建检索索引 | 首次 / 更换资料后 |
 | `python scripts/rebuild_vectors.py` | 只重算向量、重建向量库（不重新解析文档） | 换模型/换后端/界面提示索引不一致 |
 | `python scripts/eval_retrieval.py` | 检索效果评估（BM25 / 向量 / 混合 / 混合+精排 消融对比） | 调了检索参数后，或需要量化结论 |
+| `python scripts/eval_traceability.py` | 答案可溯源率（30 题，判定答案是否带已入库文档引用） | 改了问答 prompt / 检索后 |
+| `python scripts/eval_fidelity.py` | 原始记录保真度（上传文件 vs「显示原始记录」逐字比对） | 改了读文件逻辑后 |
 
 `eval_retrieval.py` 用固定标注集（18 条，分「语义改写 / 术语 / 长句」三类）输出 Recall@5、
 MRR@10、nDCG@5，并给出相对 BM25 的提升幅度；`--verbose` 看逐条明细，`--json` 出机器可读结果，
 `--no-rerank` 可跳过精排（省 API 调用）。
+
+三个评测脚本的当前结果与口径见仓库根 [`README.md`](../README.md) 的「可测结果」一节；
+检索消融的完整分析见 [`../docs/blog/hybrid-retrieval.md`](../docs/blog/hybrid-retrieval.md)。
 
 ### 实时录音转写（拜访复盘）
 

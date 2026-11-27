@@ -25,6 +25,7 @@
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -32,7 +33,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import streamlit as st
 
-from src import theme
+
+def _load_secrets_into_env() -> None:
+    """把 Streamlit Cloud 的 Secrets 桥接成环境变量（本地无 secrets 时静默跳过）。
+
+    必须在导入 `src.*` 之前执行：`src.config.Settings` 在首次使用时读取环境变量。
+    """
+    try:
+        for key in st.secrets:
+            value = st.secrets[key]
+            if isinstance(value, (str, int, float, bool)):
+                os.environ.setdefault(str(key).upper(), str(value))
+    except Exception:  # 没有 secrets.toml 是正常情况
+        pass
+
+
+_load_secrets_into_env()
+
+from src import bootstrap, theme
 from src.ui import session
 from src.ui.core import _PLAIN_EDIT_CSS, _apply_pending_pops, _init
 from src.ui.nav import _sidebar, pages_for
@@ -73,6 +91,14 @@ def main():
     _init()
     st.markdown(theme.inject(), unsafe_allow_html=True)
     st.markdown(_PLAIN_EDIT_CSS, unsafe_allow_html=True)
+
+    # 云端演示（无持久化磁盘）：首次请求时补齐演示数据与知识库，幂等
+    if bootstrap.enabled():
+        try:
+            with st.spinner("首次启动：正在准备演示数据与知识库（约需数十秒）…"):
+                bootstrap.ensure_demo_data()
+        except Exception as exc:  # 引导失败不应让整个应用不可用
+            st.warning(f"演示数据初始化失败：{exc}。仍可登录，但数据可能为空。")
 
     # 未登录：只渲染登录页，任何菜单与数据都不出现
     if not session.is_logged_in():

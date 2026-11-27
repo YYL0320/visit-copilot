@@ -3,6 +3,10 @@
 .zcode/
 .screenshots/
 
+# 密钥（Streamlit Cloud secrets / 本地覆盖）
+.streamlit/secrets.toml
+.env
+
 # Python
 __pycache__/
 *.py[cod]

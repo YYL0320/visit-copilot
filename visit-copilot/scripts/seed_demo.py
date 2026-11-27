@@ -16,80 +16,28 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src import db
+from src.auth import ensure_default_users
+from src.demo_data import DEMO_CUSTOMERS, DEMO_VISITS
 from src.llm import chat
-
-# 演示客户
-DEMO_CUSTOMERS = [
-    {
-        "name": "张伟",
-        "hospital": "市第一人民医院",
-        "department": "心内科",
-        "title": "主任医师",
-        "focus": "用药安全性,患者依从性,循证数据",
-        "notes": "关注长期疗效数据，偏好学术文献交流",
-    },
-    {
-        "name": "李娜",
-        "hospital": "市中心医院",
-        "department": "呼吸科",
-        "title": "副主任医师",
-        "focus": "竞品对比,价格,用法用量",
-        "notes": "对价格敏感，需提前准备可客观比较的资料",
-    },
-    {
-        "name": "王强",
-        "hospital": "市第二人民医院",
-        "department": "内分泌科",
-        "title": "主治医师",
-        "focus": "患者教育,指南更新",
-        "notes": "重视患者沟通，关注最新诊疗指南",
-    },
-]
-
-# 演示拜访纪要
-DEMO_VISITS = [
-    {
-        "name": "张伟",
-        "visit_date": "2026-11-10",
-        "mode": "线下",
-        "key_points": "讨论了患者随访方案，医生关注安全性数据",
-        "todos": '[{"task":"补充长期疗效文献","owner":"我","due":"2026-11-20"}]',
-        "next_steps": "下次带循证数据并预约半小时学术交流",
-        "raw_text": "张伟医生提到患者联系电话13800138000，希望后续提供随访资料",
-    },
-    {
-        "name": "李娜",
-        "visit_date": "2026-11-08",
-        "mode": "电话",
-        "key_points": "询问价格与竞品差异",
-        "todos": '[{"task":"整理客观比较资料","owner":"我","due":"2026-11-15"}]',
-        "next_steps": "准备可比较的剂型/规格/用法资料，避免疗效优劣结论",
-        "raw_text": "",
-    },
-    {
-        "name": "王强",
-        "visit_date": "2026-11-05",
-        "mode": "线下",
-        "key_points": "交流最新指南更新要点",
-        "todos": '[{"task":"发送指南原文链接","owner":"我","due":"2026-11-12"}]',
-        "next_steps": "确认患者教育材料的适用性",
-        "raw_text": "",
-    },
-]
 
 
 def main() -> None:
     print("=== 1. 初始化数据库（重置） ===")
     db.init_db()
     db.reset_db()
-    print("数据库表结构就绪，数据已清空")
+    ensure_default_users()
+    print("数据库表结构就绪，业务数据已清空")
+
+    # 多角色后客户必须有归属，否则代表登录后看不到任何客户
+    rep = db.get_user_by_username("rep")
+    owner_id = rep["id"] if rep else None
 
     print("\n=== 2. 写入演示客户 ===")
     cid_map = {}
     for c in DEMO_CUSTOMERS:
-        cid = db.upsert_customer(c)
+        cid = db.upsert_customer({**c, "owner_id": owner_id})
         cid_map[c["name"]] = cid
-        print(f"客户: {c['name']} (id={cid})")
+        print(f"客户: {c['name']} (id={cid}, owner={owner_id})")
 
     print("\n=== 3. 写入演示拜访纪要 ===")
     for v in DEMO_VISITS:

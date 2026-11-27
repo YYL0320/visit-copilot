@@ -9,7 +9,16 @@ from __future__ import annotations
 import uuid
 
 import streamlit as st
-from streamlit_webrtc import AudioProcessorBase, WebRtcMode, webrtc_streamer
+
+try:  # 云端演示可能不装 streamlit-webrtc（依赖 aiortc，较重）
+    from streamlit_webrtc import AudioProcessorBase, WebRtcMode, webrtc_streamer
+
+    _WEBRTC_AVAILABLE = True
+except ImportError:  # pragma: no cover - 取决于部署环境
+    AudioProcessorBase = object  # type: ignore[assignment,misc]
+    WebRtcMode = None  # type: ignore[assignment]
+    webrtc_streamer = None  # type: ignore[assignment]
+    _WEBRTC_AVAILABLE = False
 
 from src import asr
 from src.config import get_settings
@@ -80,6 +89,10 @@ def _transcript_panel(sid: str, key_prefix: str) -> None:
 
 def live_recorder(key_prefix: str) -> None:
     """渲染录音面板。key_prefix 与所在的纪要表单一致（如 "rv"）。"""
+    if not _WEBRTC_AVAILABLE:
+        st.info("当前部署未安装实时录音组件（streamlit-webrtc），请直接粘贴文字。")
+        return
+
     ok, reason = asr.available()
     if not ok:
         st.info(f"实时录音转写不可用：{reason}")
