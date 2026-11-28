@@ -5,7 +5,7 @@
 - PDF（.pdf）：可选，需安装 pypdf
 - Word（.docx）：可选，需安装 python-docx
 
-分块规则：按空行分段落，段落聚合到约 500 字一块、重叠 80 字；带标题路径作为 page 元数据。
+分块规则：按空行分段落，段落聚合到约 400 字一块、重叠 80 字；带标题路径作为 page 元数据。
 每块携带 doc_name / doc_type / page 元数据，向量化后写入 chunk 表。
 
 上下文注入：入库正文会拼上「【文档名 · 章节】」前缀（见 `_with_context`），
@@ -22,7 +22,10 @@ from . import db, index_sync, vector_store
 from .embedding import bge_available, embed_many, embedding_backend
 
 # 分块参数
-_CHUNK_SIZE = 500   # 目标块大小（字符数）
+# 400 字而非 500：正文入库前还要拼「【文档 · 章节】」前缀（约 20~40 字），
+# bge-small-zh 的 max_seq_length 是 512 token，中文约 1 token/字，
+# 500 字 + 前缀会越过上限被模型静默截断，尾部内容等于没入索引。
+_CHUNK_SIZE = 400   # 目标块大小（字符数）
 _OVERLAP = 80       # 重叠字符数
 
 _SUPPORTED = {".md", ".markdown", ".txt"}
@@ -127,7 +130,11 @@ def _chunk_text(text: str) -> list[str]:
             if cut > start + _CHUNK_SIZE // 2:
                 end = cut + 1
         chunks.append(text[start:end].strip())
-        start = end - _OVERLAP
+        if end >= len(text):
+            break
+        # 必须保证前进：末尾不足重叠长度时 end - _OVERLAP 会停在原地，
+        # 循环会一直切同一段直到内存耗尽。
+        start = max(end - _OVERLAP, start + 1)
     return [c for c in chunks if c]
 
 

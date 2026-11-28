@@ -228,13 +228,19 @@ def _todos_text(raw) -> str:
     )
 
 
-def _visit_texts(v: dict) -> list[tuple[str, str]]:
+def _visit_texts(v: dict, customer_name: str = "") -> list[tuple[str, str]]:
     """拜访记录 → [(page, content)]：只把纪要摘要切块，原始记录不入库。
 
-    摘要由「日期·方式 + 沟通要点 + 下一步建议 + 待办」拼成，本身也可能超 400 字，
+    摘要由「客户·日期·方式 + 沟通要点 + 下一步建议 + 待办」拼成，本身也可能超 400 字，
     照切不误，否则尾部会被模型静默截断。
+
+    客户名必须进正文：`page` 只是元数据，不参与向量计算。只写「拜访纪要：日期·方式」
+    时，切出来的第二块以后既不知道是谁的拜访，也表达不出客户相关语义，
+    搜「张三的待办」就召不回来。
     """
-    head = f"拜访纪要：{v.get('visit_date') or '未填日期'}·{v.get('mode') or '未填方式'}"
+    name = (customer_name or "").strip() or "未填客户"
+    date = v.get("visit_date") or "未填日期"
+    head = f"拜访纪要：{name}·{date}·{v.get('mode') or '未填方式'}"
     body = []
     if (v.get("key_points") or "").strip():
         body.append("沟通要点：" + v["key_points"].strip())
@@ -245,7 +251,15 @@ def _visit_texts(v: dict) -> list[tuple[str, str]]:
         body.append("待办：" + td)
 
     summary = head + "。" + "。".join(b.rstrip("。；; ") for b in body)
-    return [(f"摘要{i}", piece) for i, piece in enumerate(_split(summary), 1)]
+    pieces = _split(summary)
+    if len(pieces) <= 1:
+        return [("摘要1", pieces[0])] if pieces else []
+    # 多块时，除首块外补简短出处，保证每块单独被检索到时都知道是谁的拜访
+    label = f"【拜访纪要·{name}·{date}】"
+    return [
+        (f"摘要{i}", piece if i == 1 else label + piece)
+        for i, piece in enumerate(pieces, 1)
+    ]
 
 
 def sync_customer_profile(customer: dict) -> int:
@@ -275,6 +289,10 @@ def sync_visit_notes(visit: dict) -> int:
     vid = int(visit["id"])
     cid = int(visit["customer_id"])
     doc = visit_doc_name(vid)
+    # 调用方可能已经带好客户名（避免重复查库），没有就按 id 取
+    name = (visit.get("customer_name") or "").strip()
+    if not name:
+        name = ((db.get_customer(cid) or {}).get("name") or "").strip()
     delete_document(doc)
     return len(
         add_chunks(
@@ -286,7 +304,7 @@ def sync_visit_notes(visit: dict) -> int:
                     "page": page,
                     "customer_id": cid,
                 }
-                for page, text in _visit_texts(visit)
+                for page, text in _visit_texts(visit, name)
             ]
         )
     )
