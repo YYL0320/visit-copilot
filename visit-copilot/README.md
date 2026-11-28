@@ -1,4 +1,4 @@
-# 智能拜访工作台（VisitCopilot）
+# 智能拜访系统（VisitCopilot）
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](../LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
