@@ -288,7 +288,9 @@ PRD 定了 5 个指标（北极星 + 4 个护栏/采纳），但 `metrics/tracki
     `eval_retrieval.py` 增加 `--min-ndcg` 门槛；`.github/workflows/eval.yml` 串起
     seed → 导入资料 → 检索评测 → 质量评测（有 secret 才跑）→ artifact；
     质量结果落 `product/metrics/eval-quality.json`
-- [ ] Phase 4.1 MCP server（可选）
+- [x] Phase 4.1 MCP server（可选）
+  - 说明：`src/mcp_server.py` 通过 stdio 暴露 7 个领域工具，复用 `tools.py` 与
+    `auth.scope_for()`，身份由 `MCP_USER` 决定；已用 MCP 客户端端到端验证（列工具 + 调用 + 检索）
 - [ ] Phase 4.2 Docker + uv（可选）
 
 **已搁置（记入 backlog，按需再做）**：demo 视频（依赖 live demo 完成）、双语 README（依赖岗位目标）。

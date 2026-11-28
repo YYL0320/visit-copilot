@@ -3,6 +3,7 @@
 .zcode/
 .screenshots/
 .trae/
+graphify-out/
 
 # 密钥（Streamlit Cloud secrets / 本地覆盖）
 .streamlit/secrets.toml

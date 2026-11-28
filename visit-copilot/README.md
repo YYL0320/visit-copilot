@@ -213,6 +213,35 @@ TELEMETRY_ENABLED=1 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 python -m 
 `data/audit/*.jsonl` 仍是唯一的离线审计来源，tracing 只是在线增强，两者不互相替代。
 控制台模式会把 span JSON 打到 stdout，跑 `--json` 评测时不要开。
 
+### 接入 MCP（可选）
+
+`src/mcp_server.py` 把 7 个领域工具（客户数、客户列表/档案、最近拜访、待办、知识库检索、
+客户纪要检索）通过 MCP stdio 暴露出去，可接 Claude Code 等任意兼容客户端：
+
+```bash
+pip install "mcp>=2.0"
+python -m src.mcp_server --list          # 先确认工具注册与身份
+MCP_USER=rep python -m src.mcp_server    # 正式启动（stdio）
+```
+
+客户端配置：
+
+```json
+{
+  "mcpServers": {
+    "visit-copilot": {
+      "command": "python",
+      "args": ["-m", "src.mcp_server"],
+      "cwd": "<仓库路径>/visit-copilot",
+      "env": { "MCP_USER": "rep" }
+    }
+  }
+}
+```
+
+数据范围沿用 `auth.scope_for()`：`MCP_USER` 是哪个账号，就只能看到那个账号的数据；
+manager 身份不返回沟通内容。**身份即权限**，不要把 admin 身份挂给不可信客户端。
+
 ### 实时录音转写（拜访复盘）
 
 医药代表在「拜访复盘」里可以把「录入方式」切到 **实时录音**：浏览器采集麦克风，
