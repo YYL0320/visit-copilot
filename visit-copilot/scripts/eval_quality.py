@@ -10,7 +10,7 @@
 
 用法：
     python scripts/eval_quality.py                 # 前 8 题
-    python scripts/eval_quality.py --limit 18      # 全部
+    python scripts/eval_quality.py --limit 33      # 全部
     python scripts/eval_quality.py --json          # 机器可读输出
 
 前置：知识库已入库，.env 配好 LLM API Key。

@@ -21,16 +21,18 @@
 
 | 指标 | 结果 | 复现 |
 |---|---|---|
-| 检索 Recall@5 | BM25 86.1% → 混合检索 **94.4%** | `python scripts/eval_retrieval.py` |
-| 口语化改写 Recall@5 | 81.3% → **100%** | 同上（paraphrase 类） |
+| 检索 Recall@5 | BM25 78.8% → 混合检索 **83.3%** → 混合+精排 **90.9%** | `python scripts/eval_retrieval.py` |
+| 口语化改写 Recall@5 | 69.2% → 混合 **84.6%** → 混合+精排 **100%** | 同上（paraphrase 类） |
 | 答案可溯源率 | **96.7%（29/30）** | `python scripts/eval_traceability.py` |
 | 原始记录保真度 | **100%** | `python scripts/eval_fidelity.py` |
 | 问答时延 | P95 2.1s / 平均 1.24s（n=79） | `src/llm.py` 审计日志 + 首页看板 |
 | 周省时（演示数据） | 9.3 小时（2026-11-16 当周） | 首页看板；基准 简报 45min / 纪要 17min |
 
-> 一个诚实的负结果：18 条小样本上 `hybrid + rerank`（91.7%）没有超过 `hybrid`（94.4%），
-> 因此 rerank 默认关闭、保留为可选。评测过程见
-> [`../docs/blog/hybrid-retrieval.md`](../docs/blog/hybrid-retrieval.md)。
+> 一个被更大样本推翻的结论：最初 18 条标注上 `hybrid + rerank`（91.7%）没有超过 `hybrid`（94.4%），
+> 据此把 rerank 默认关闭。标注集扩到 33 条、覆盖全部章节后，精排的作用反而清晰了——
+> nDCG@5 相对 BM25 提升从 +8.3% 变成 **+17.1%**，口语化改写 Recall@5 达 100%。
+> 结论：小样本评测不足以给 rerank 定性。它仍默认关闭（多一次 API 调用、增加时延），
+> 需要时可以显式开启。评测过程见 [`../docs/blog/hybrid-retrieval.md`](../docs/blog/hybrid-retrieval.md)。
 
 | 代表工作台 | 可溯源问答 |
 |---|---|
@@ -175,7 +177,7 @@ python -m streamlit run app.py
 | `python scripts/eval_fidelity.py` | 原始记录保真度（上传文件 vs「显示原始记录」逐字比对） | 改了读文件逻辑后 |
 | `python scripts/api_smoke.py` | HTTP 服务层冒烟（鉴权、数据隔离、错误映射，用临时数据目录） | 改了 `src/api.py` / `security.py` 后 |
 
-`eval_retrieval.py` 用固定标注集（18 条，分「语义改写 / 术语 / 长句」三类）输出 Recall@5、
+`eval_retrieval.py` 用固定标注集（33 条，分「语义改写 / 术语 / 长句」三类，覆盖全部演示章节）输出 Recall@5、
 MRR@10、nDCG@5，并给出相对 BM25 的提升幅度；`--verbose` 看逐条明细，`--json` 出机器可读结果，
 `--no-rerank` 可跳过精排（省 API 调用）。
 
