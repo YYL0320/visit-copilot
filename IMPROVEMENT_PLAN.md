@@ -279,8 +279,15 @@ PRD 定了 5 个指标（北极星 + 4 个护栏/采纳），但 `metrics/tracki
     并在返回后做 Pydantic 校验；prompt 里手写的 JSON 骨架已删除。实测 DeepSeek 报 400
     「This response_format type is unavailable」，已实现**一次性降级**（本进程内改用 json_object + schema 提示），
     降级后字段校验仍然生效
-- [ ] Phase 3.1 LLM 可观测性
-- [ ] Phase 3.2 评测工程化
+- [x] Phase 3.1 LLM 可观测性
+  - 说明：新增 `src/telemetry.py`（OpenTelemetry，默认无操作、未装依赖不报错）；
+    `llm.chat / chat_with_tools / json_call`、`rag` 的 embed/向量/BM25/rerank、`rerank.api` 均已埋 span，
+    记录 `latency_ms / tokens / cost / hits`。控制台与 OTLP 两种导出，审计日志保持不变
+- [x] Phase 3.2 评测工程化
+  - 说明：新增 `scripts/eval_quality.py`（LLM-as-judge：忠实度 / 相关性 / 引用率，低于门槛退出码 1）；
+    `eval_retrieval.py` 增加 `--min-ndcg` 门槛；`.github/workflows/eval.yml` 串起
+    seed → 导入资料 → 检索评测 → 质量评测（有 secret 才跑）→ artifact；
+    质量结果落 `product/metrics/eval-quality.json`
 - [ ] Phase 4.1 MCP server（可选）
 - [ ] Phase 4.2 Docker + uv（可选）
 

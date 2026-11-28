@@ -227,6 +227,12 @@ def main() -> int:
     ap.add_argument("--no-rerank", action="store_true", help="不测「混合+精排」这一档")
     ap.add_argument("--json", action="store_true", help="输出 JSON")
     ap.add_argument("--verbose", action="store_true", help="打印每条 query 的明细")
+    ap.add_argument(
+        "--min-ndcg",
+        type=float,
+        default=None,
+        help="最低 nDCG@5 门槛；任一策略不达标则退出码 1（CI 用，本地默认不校验）",
+    )
     args = ap.parse_args()
 
     from src import db, index_sync, embedding, vector_store
@@ -258,9 +264,21 @@ def main() -> int:
         runs[-1]["label"] = label
         print(" 完成")
 
+    gate_failed = False
+    if args.min_ndcg is not None:
+        best = max(r["ndcg@5"] for r in runs)
+        gate_failed = best < args.min_ndcg
+        if gate_failed:
+            print(
+                f"\n[未达标] 最高 nDCG@5={best:.3f} < 门槛 {args.min_ndcg:.3f}",
+                file=sys.stderr,
+            )
+        else:
+            print(f"\n[达标] 最高 nDCG@5={best:.3f} ≥ 门槛 {args.min_ndcg:.3f}")
+
     if args.json:
         print(json.dumps(runs, ensure_ascii=False, indent=2))
-        return 0
+        return 1 if gate_failed else 0
 
     base = next(r for r in runs if r["strategy"] == "bm25")
     print("\n=== 结果 ===")

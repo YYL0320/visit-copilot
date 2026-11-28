@@ -29,3 +29,6 @@ streamlit-webrtc>=0.79,<0.80
 # 可选增强（按需取消注释）
 # pypdf>=4.0                   # 读取 PDF 资料
 # python-docx>=1.1             # 读取 Word 资料
+# 链路 tracing（TELEMETRY_ENABLED=1 时生效；不装则自动降级为无操作）
+# opentelemetry-sdk>=1.25
+# opentelemetry-exporter-otlp-proto-http>=1.25

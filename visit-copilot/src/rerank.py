@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 
+from . import telemetry
 from .config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -55,10 +56,15 @@ def _rerank_api(query: str, docs: list[dict]) -> list[dict] | None:
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        with telemetry.span(
+            "rerank.api",
+            **{"rerank.model": settings.rerank_api_model, "rerank.docs": len(docs)},
+        ) as _sp:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            results = data.get("results", [])
+            telemetry.annotate(_sp, **{"rerank.results": len(results)})
 
-        results = data.get("results", [])
         # 按 relevance_score 降序，返回重排后的 docs
         scored = sorted(results, key=lambda r: float(r.get("relevance_score", 0.0)), reverse=True)
         ordered = []

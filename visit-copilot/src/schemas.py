@@ -136,3 +136,11 @@ class BriefOut(BaseModel):
     )
     禁忌提醒: str = Field(default="", description="合规上需要特别注意的点，如不可做疗效承诺")
     建议开场: str = Field(default="", description="一句话自然开场")
+
+
+class JudgeOut(BaseModel):
+    """LLM-as-judge 对一条 RAG 问答的打分（评测脚本用）。"""
+
+    faithfulness: float = Field(description="答案事实是否全部由资料支持，0-1")
+    relevance: float = Field(description="答案是否直接回应问题，0-1")
+    reason: str = Field(default="", description="一句话说明扣分原因")

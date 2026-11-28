@@ -1,0 +1,81 @@
+name: eval
+
+on:
+  push:
+    paths:
+      - "visit-copilot/src/**"
+      - "visit-copilot/scripts/eval_*.py"
+      - ".github/workflows/eval.yml"
+  pull_request:
+    paths:
+      - "visit-copilot/src/**"
+      - "visit-copilot/scripts/eval_*.py"
+  workflow_dispatch:
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: visit-copilot
+    env:
+      # 未配置 secret 时为空，质量评测步骤自动跳过
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      HF_HOME: ${{ github.workspace }}/.hf-cache
+      PYTHONIOENCODING: utf-8
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: visit-copilot/requirements.txt
+
+      - name: 缓存 embedding 模型
+        uses: actions/cache@v4
+        with:
+          path: .hf-cache
+          key: hf-bge-small-zh-${{ runner.os }}
+
+      - name: 安装依赖
+        run: |
+          python -m pip install -U pip
+          pip install -r requirements.txt
+
+      - name: 生成演示客户与拜访
+        run: python scripts/seed_demo.py
+
+      - name: 导入演示资料
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from src import db, ingest
+          db.init_db()
+          result = ingest.ingest_dir(Path("data/docs"))
+          print(result)
+          PY
+
+      - name: 检索评测（Recall@5 / MRR@10 / nDCG@5）
+        run: |
+          python scripts/eval_retrieval.py --no-rerank --min-ndcg 0.45 --json | tee eval-retrieval.json
+
+      - name: 生成质量评测（LLM-as-judge）
+        if: env.DEEPSEEK_API_KEY != ''
+        run: python scripts/eval_quality.py --limit 8
+
+      - name: 未配置 API Key，跳过质量评测
+        if: env.DEEPSEEK_API_KEY == ''
+        run: echo "DEEPSEEK_API_KEY 未配置，跳过生成质量评测（只跑检索评测）"
+
+      - name: 上传评测结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: |
+            visit-copilot/eval-retrieval.json
+            product/metrics/eval-quality.json
+          if-no-files-found: ignore

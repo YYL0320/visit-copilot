@@ -108,6 +108,7 @@ visit-copilot/
    ├─ inspect_db.py        # 只读查看数据库内容（表清单 / 表数据 / 自定义 SQL）
    ├─ eval_retrieval.py    # 检索效果评估（Recall@5 / MRR@10 / nDCG@5）
    ├─ eval_traceability.py # 答案可溯源率（30 题，目标 ≥90%）
+   ├─ eval_quality.py      # 生成质量（LLM-as-judge：忠实度 / 相关性 / 引用率）
    └─ eval_fidelity.py     # 原始记录保真度（上传 vs 显示逐字比对）
 ```
 
@@ -170,6 +171,7 @@ python -m streamlit run app.py
 | `python scripts/rebuild_vectors.py` | 只重算向量、重建向量库（不重新解析文档） | 换模型/换后端/界面提示索引不一致 |
 | `python scripts/eval_retrieval.py` | 检索效果评估（BM25 / 向量 / 混合 / 混合+精排 消融对比） | 调了检索参数后，或需要量化结论 |
 | `python scripts/eval_traceability.py` | 答案可溯源率（30 题，判定答案是否带已入库文档引用） | 改了问答 prompt / 检索后 |
+| `python scripts/eval_quality.py --limit 8` | 生成质量（LLM-as-judge：忠实度 ≥0.7、引用率 ≥90%，不达标退出码 1） | 改了 prompt / 检索 / 结构化输出后 |
 | `python scripts/eval_fidelity.py` | 原始记录保真度（上传文件 vs「显示原始记录」逐字比对） | 改了读文件逻辑后 |
 | `python scripts/api_smoke.py` | HTTP 服务层冒烟（鉴权、数据隔离、错误映射，用临时数据目录） | 改了 `src/api.py` / `security.py` 后 |
 
@@ -179,6 +181,37 @@ MRR@10、nDCG@5，并给出相对 BM25 的提升幅度；`--verbose` 看逐条�
 
 三个评测脚本的当前结果与口径见仓库根 [`README.md`](../README.md) 的「可测结果」一节；
 检索消融的完整分析见 [`../docs/blog/hybrid-retrieval.md`](../docs/blog/hybrid-retrieval.md)。
+
+### 评测接入 CI
+
+[`.github/workflows/eval.yml`](../.github/workflows/eval.yml) 在 `src/` 或 `eval_*.py` 变更时自动执行：
+
+1. 造演示数据 → 导入 `data/docs` → 检索评测，`--min-ndcg 0.45` 不达标则构建失败
+2. 若仓库配置了 `DEEPSEEK_API_KEY` secret，再跑生成质量评测（忠实度 / 引用率不达标同样失败）
+3. 结果作为 artifact 上传，质量结果同时落到 [`../product/metrics/eval-quality.json`](../product/metrics/eval-quality.json)
+
+本地复现同样的判定：`python scripts/eval_retrieval.py --min-ndcg 0.45 --no-rerank`。
+
+### 本地查看 tracing
+
+默认关闭，行为与之前完全一致（`src/telemetry.py` 里的 `span()` 直接返回 None）。
+需要排查「慢在哪」时再开：
+
+```bash
+pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
+
+# 方式一：控制台直接打印 span
+TELEMETRY_ENABLED=1 python -m streamlit run app.py
+
+# 方式二：导出到 OTLP（Jaeger / Tempo / Langfuse 等）
+TELEMETRY_ENABLED=1 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 python -m streamlit run app.py
+```
+
+覆盖的 span：`rag.embed`、`rag.vector_recall`、`rag.bm25`、`rag.rerank`、`rerank.api`、
+`llm.<module>`（含 `llm.<module>.tools`），属性带 `rag.hits`、`latency_ms`、`tokens_in/out`、`cost`。
+
+`data/audit/*.jsonl` 仍是唯一的离线审计来源，tracing 只是在线增强，两者不互相替代。
+控制台模式会把 span JSON 打到 stdout，跑 `--json` 评测时不要开。
 
 ### 实时录音转写（拜访复盘）
 

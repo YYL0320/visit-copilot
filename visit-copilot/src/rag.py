@@ -15,7 +15,7 @@ import math
 import re
 from collections import Counter
 
-from . import db, index_sync, vector_store
+from . import db, index_sync, telemetry, vector_store
 from .embedding import embed_query, embedding_signature
 from .rerank import rerank
 
@@ -216,11 +216,13 @@ def search(
     qv: list[float] | None = None
     vec_rank: list[tuple[int, float]] = []
     if want_vec:
-        try:
-            qv = embed_query(query)
-        except Exception as e:
-            # bge 不可用时本次退化为纯 BM25（不混用哈希向量，避免打分失真）
-            logger.warning("查询向量化失败，本次仅用 BM25: %s", e)
+        with telemetry.span("rag.embed", **{"rag.query_chars": len(query)}) as _sp:
+            try:
+                qv = embed_query(query)
+            except Exception as e:
+                # bge 不可用时本次退化为纯 BM25（不混用哈希向量，避免打分失真）
+                logger.warning("查询向量化失败，本次仅用 BM25: %s", e)
+                telemetry.annotate(_sp, **{"rag.embed.ok": False})
 
     if qv:
         # 向量空间校验：索引里的向量若不是当前模型生成的，余弦就是噪声。
@@ -231,14 +233,26 @@ def search(
                 index_sync.stored_signature(),
                 embedding_signature(),
             )
-        elif vector_store.available():
-            vec_rank = _vec_rank_store(qv, chunks, top_k, doc_type, customer_id)
-        if not vec_rank and index_sync.vector_space_ok():
-            vec_rank = _vector_search(qv, chunks, _VEC_TOP)
+        else:
+            with telemetry.span(
+                "rag.vector_recall",
+                **{"rag.top": _VEC_TOP, "rag.ann": vector_store.available()},
+            ) as _sp:
+                if vector_store.available():
+                    vec_rank = _vec_rank_store(qv, chunks, top_k, doc_type, customer_id)
+                if not vec_rank and index_sync.vector_space_ok():
+                    vec_rank = _vector_search(qv, chunks, _VEC_TOP)
+                telemetry.annotate(_sp, **{"rag.hits": len(vec_rank)})
 
     sims = {idx: sim for idx, sim in vec_rank}
 
-    bm25_rank = _bm25_search(query, chunks, _BM25_TOP) if want_bm25 else []
+    bm25_rank: list[tuple[int, float]] = []
+    if want_bm25:
+        with telemetry.span(
+            "rag.bm25", **{"rag.candidates": len(chunks), "rag.top": _BM25_TOP}
+        ) as _sp:
+            bm25_rank = _bm25_search(query, chunks, _BM25_TOP)
+            telemetry.annotate(_sp, **{"rag.hits": len(bm25_rank)})
 
     # 先取一个较大的候选集（融合后），交给 rerank 精排，再截取最终 top_k
     candidate_n = min(len(chunks), max(top_k * 3, _VEC_TOP))
@@ -274,6 +288,14 @@ def search(
         )
 
     # rerank 精排（配置为 off / 显式关闭时原序返回）
-    ranked = candidates if use_rerank is False else rerank(query, candidates)
+    with telemetry.span(
+        "rag.rerank",
+        **{
+            "rag.candidates": len(candidates),
+            "rag.rerank_enabled": use_rerank is not False,
+        },
+    ) as _sp:
+        ranked = candidates if use_rerank is False else rerank(query, candidates)
+        telemetry.annotate(_sp, **{"rag.hits": len(ranked[:top_k])})
 
     return ranked[:top_k]

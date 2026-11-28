@@ -22,6 +22,7 @@ from datetime import datetime
 from loguru import logger
 from pydantic import BaseModel, ValidationError
 
+from . import telemetry
 from .config import get_settings
 
 _offline_notice = "（未配置 API Key，当前为离线降级输出，请配置后重试）"
@@ -119,20 +120,30 @@ def chat(messages: list[dict], temperature: float = 0.3, module: str = "chat") -
         return _offline_notice
 
     started = time.time()
-    try:
-        resp = client.chat.completions.create(
-            model=settings.llm_model,
-            messages=messages,
-            temperature=temperature,
-        )
-    except Exception as e:
-        msg = _friendly_error(e)
-        logger.error(f"[{module}] {msg}")
-        raise LLMError(msg) from e
+    with telemetry.span(
+        f"llm.{module}",
+        **{
+            "llm.module": module,
+            "llm.model": settings.llm_model,
+            "llm.messages": len(messages),
+            "llm.temperature": temperature,
+        },
+    ) as sp:
+        try:
+            resp = client.chat.completions.create(
+                model=settings.llm_model,
+                messages=messages,
+                temperature=temperature,
+            )
+        except Exception as e:
+            msg = _friendly_error(e)
+            logger.error(f"[{module}] {msg}")
+            raise LLMError(msg) from e
+        elapsed = int((time.time() - started) * 1000)
+        usage = resp.usage.model_dump() if resp.usage else None
+        _annotate_llm(sp, usage, elapsed)
 
-    elapsed = int((time.time() - started) * 1000)
     result = resp.choices[0].message.content or ""
-    usage = resp.usage.model_dump() if resp.usage else None
     _audit(module, settings.llm_model, messages, result, usage, _cost(usage), elapsed, started)
     logger.info(f"[{module}] 完成 {elapsed}ms，输出 {len(result)} 字")
     return result
@@ -151,26 +162,47 @@ def chat_with_tools(messages: list[dict], tools: list[dict], module: str = "agen
         raise LLMError(_offline_notice)
 
     started = time.time()
-    try:
-        resp = client.chat.completions.create(
-            model=settings.llm_model,
-            messages=messages,
-            tools=tools,
-            temperature=0.2,
-        )
-    except Exception as e:
-        msg = _friendly_error(e)
-        logger.error(f"[{module}] {msg}")
-        raise LLMError(msg) from e
+    with telemetry.span(
+        f"llm.{module}.tools",
+        **{
+            "llm.module": module,
+            "llm.model": settings.llm_model,
+            "llm.messages": len(messages),
+            "llm.tools": len(tools),
+        },
+    ) as sp:
+        try:
+            resp = client.chat.completions.create(
+                model=settings.llm_model,
+                messages=messages,
+                tools=tools,
+                temperature=0.2,
+            )
+        except Exception as e:
+            msg = _friendly_error(e)
+            logger.error(f"[{module}] {msg}")
+            raise LLMError(msg) from e
+        elapsed = int((time.time() - started) * 1000)
+        usage = resp.usage.model_dump() if resp.usage else None
+        _annotate_llm(sp, usage, elapsed)
 
-    elapsed = int((time.time() - started) * 1000)
     m = resp.choices[0].message
-    usage = resp.usage.model_dump() if resp.usage else None
     result_repr = (m.content or "") + (
         f" [请求调用 {len(m.tool_calls)} 个工具]" if m.tool_calls else ""
     )
     _audit(module, settings.llm_model, messages, result_repr, usage, _cost(usage), elapsed, started)
     return _msg_to_dict(m)
+
+
+def _annotate_llm(sp, usage: dict | None, elapsed_ms: int) -> None:
+    """把一次 LLM 调用的耗时、token、成本写进 span。"""
+    telemetry.annotate(
+        sp,
+        latency_ms=elapsed_ms,
+        tokens_in=(usage or {}).get("prompt_tokens"),
+        tokens_out=(usage or {}).get("completion_tokens"),
+        cost=_cost(usage),
+    )
 
 
 def _msg_to_dict(m) -> dict:
@@ -212,13 +244,21 @@ def json_call(
         _schema_payload(module, schema) if use_schema else {"type": "json_object"}
     )
     messages = messages if use_schema or not schema else _schema_hint(messages, schema)
+    span_attrs = {
+        "llm.module": module,
+        "llm.model": settings.llm_model,
+        "llm.messages": len(messages),
+        "llm.response_format": response_format["type"],
+        "llm.schema": schema.__name__ if schema else None,
+    }
     try:
-        resp = client.chat.completions.create(
-            model=settings.llm_model,
-            messages=messages,
-            temperature=0,
-            response_format=response_format,
-        )
+        with telemetry.span(f"llm.{module}", **span_attrs):
+            resp = client.chat.completions.create(
+                model=settings.llm_model,
+                messages=messages,
+                temperature=0,
+                response_format=response_format,
+            )
     except Exception as e:
         if use_schema and _looks_like_schema_unsupported(e):
             _schema_supported = False
@@ -227,12 +267,15 @@ def json_call(
                 f"{_friendly_error(e)}"
             )
             try:
-                resp = client.chat.completions.create(
-                    model=settings.llm_model,
-                    messages=_schema_hint(messages, schema),
-                    temperature=0,
-                    response_format={"type": "json_object"},
-                )
+                with telemetry.span(
+                    f"llm.{module}", **{**span_attrs, "llm.response_format": "json_object_fallback"}
+                ):
+                    resp = client.chat.completions.create(
+                        model=settings.llm_model,
+                        messages=_schema_hint(messages, schema),
+                        temperature=0,
+                        response_format={"type": "json_object"},
+                    )
             except Exception as e2:
                 msg = _friendly_error(e2)
                 logger.error(f"[{module}] {msg}")
