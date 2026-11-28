@@ -2,6 +2,7 @@
 .workbuddy/
 .zcode/
 .screenshots/
+.trae/
 
 # 密钥（Streamlit Cloud secrets / 本地覆盖）
 .streamlit/secrets.toml
@@ -18,3 +19,4 @@ dist/
 
 # 日志
 *.log
+.gbrain-source
