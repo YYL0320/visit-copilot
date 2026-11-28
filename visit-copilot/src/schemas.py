@@ -99,3 +99,40 @@ class HealthOut(BaseModel):
     status: str = "ok"
     version: str
     users: int
+
+
+# ---- LLM 结构化输出 ----
+# 字段名与模型输出的 JSON 键保持一致（中文），description 会随 JSON Schema 一起下发给模型，
+# 因此这些描述就是模型看到的字段说明，改动时注意表述清晰。
+
+
+class TodoItem(BaseModel):
+    """纪要里的一条待办。"""
+
+    task: str = Field(description="待办事项")
+    owner: str = Field(default="待确认", description="责任人；记录中未明确时写「待确认」")
+    due: str = Field(default="待确认", description="完成时间；记录中未明确时写「待确认」")
+
+
+class MinutesOut(BaseModel):
+    """拜访纪要的结构化输出。"""
+
+    沟通要点: list[str] = Field(
+        default_factory=list, description="本次沟通的关键要点，只来自本次原始记录"
+    )
+    待办: list[TodoItem] = Field(default_factory=list, description="需要跟进的事项")
+    下一步建议: list[str] = Field(default_factory=list, description="后续行动建议")
+    客户关注点: list[str] = Field(default_factory=list, description="客户本次表现出的关注点")
+
+
+class BriefOut(BaseModel):
+    """拜访简报的结构化输出。"""
+
+    客户关注点: str = Field(default="", description="客户当前最关心的 2-3 个方向")
+    历史遗留问题: str = Field(default="", description="上次拜访未闭环的待办或问题")
+    本次沟通目标: str = Field(default="", description="一个明确、可衡量的主目标")
+    可引用资料要点: list[str] = Field(
+        default_factory=list, description="带【文档名 · 章节】出处的要点"
+    )
+    禁忌提醒: str = Field(default="", description="合规上需要特别注意的点，如不可做疗效承诺")
+    建议开场: str = Field(default="", description="一句话自然开场")

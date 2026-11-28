@@ -274,7 +274,11 @@ PRD 定了 5 个指标（北极星 + 4 个护栏/采纳），但 `metrics/tracki
 - [x] Phase 2.1 FastAPI 后端 + 前后端分离
   - 说明：服务层已完成（`src/api.py`、`src/schemas.py`、`src/security.py`，Token 鉴权 + 角色隔离 + SSE 阶段事件 +
     `scripts/api_smoke.py`）；**Streamlit 仍直调 service**，前后端分离留到需要时再做
-- [ ] Phase 2.2 结构化输出
+- [x] Phase 2.2 结构化输出
+  - 说明：`schemas.py` 新增 `BriefOut` / `MinutesOut` / `TodoItem`，`json_call(..., schema=)` 走 `json_schema`
+    并在返回后做 Pydantic 校验；prompt 里手写的 JSON 骨架已删除。实测 DeepSeek 报 400
+    「This response_format type is unavailable」，已实现**一次性降级**（本进程内改用 json_object + schema 提示），
+    降级后字段校验仍然生效
 - [ ] Phase 3.1 LLM 可观测性
 - [ ] Phase 3.2 评测工程化
 - [ ] Phase 4.1 MCP server（可选）

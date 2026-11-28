@@ -20,10 +20,15 @@ import time
 from datetime import datetime
 
 from loguru import logger
+from pydantic import BaseModel, ValidationError
 
 from .config import get_settings
 
 _offline_notice = "（未配置 API Key，当前为离线降级输出，请配置后重试）"
+
+# 服务端是否支持 response_format=json_schema。
+# 首次调用前视为支持；一旦被拒绝就在本进程内固定为不支持，避免每次生成都白跑一次 400。
+_schema_supported = True
 
 
 class LLMError(RuntimeError):
@@ -183,35 +188,113 @@ def _msg_to_dict(m) -> dict:
     return d
 
 
-def json_call(messages: list[dict], module: str = "json_call") -> dict:
-    """要求模型返回 JSON，并解析为 dict。失败返回 {"error": ...}。"""
+def json_call(
+    messages: list[dict],
+    module: str = "json_call",
+    schema: type[BaseModel] | None = None,
+) -> dict:
+    """要求模型返回 JSON，并解析为 dict。失败返回 {"error": ...}。
+
+    - schema 传入时用 `response_format={"type": "json_schema"}` 约束字段，并把模型输出
+      按该 Pydantic 模型校验；服务端不支持 json_schema 时自动降级为 json_object，
+      并把 schema 文本附在消息末尾，保证字段约束不丢
+    - 校验失败会记录结构化错误日志，并返回 error（调用方原有的 `"error" in result` 判断不变）
+    """
+    global _schema_supported
     settings = get_settings()
     client = _client()
     if client is None:
         return {"error": _offline_notice}
 
     started = time.time()
+    use_schema = bool(schema) and _schema_supported
+    response_format = (
+        _schema_payload(module, schema) if use_schema else {"type": "json_object"}
+    )
+    messages = messages if use_schema or not schema else _schema_hint(messages, schema)
     try:
         resp = client.chat.completions.create(
             model=settings.llm_model,
             messages=messages,
             temperature=0,
-            response_format={"type": "json_object"},
+            response_format=response_format,
         )
     except Exception as e:
-        msg = _friendly_error(e)
-        logger.error(f"[{module}] {msg}")
-        return {"error": msg}
+        if use_schema and _looks_like_schema_unsupported(e):
+            _schema_supported = False
+            logger.warning(
+                f"[{module}] 服务端不支持 json_schema，本次及后续调用降级为 json_object："
+                f"{_friendly_error(e)}"
+            )
+            try:
+                resp = client.chat.completions.create(
+                    model=settings.llm_model,
+                    messages=_schema_hint(messages, schema),
+                    temperature=0,
+                    response_format={"type": "json_object"},
+                )
+            except Exception as e2:
+                msg = _friendly_error(e2)
+                logger.error(f"[{module}] {msg}")
+                return {"error": msg}
+        else:
+            msg = _friendly_error(e)
+            logger.error(f"[{module}] {msg}")
+            return {"error": msg}
 
     elapsed = int((time.time() - started) * 1000)
     content = resp.choices[0].message.content or ""
     usage = resp.usage.model_dump() if resp.usage else None
     _audit(module, settings.llm_model, messages, content, usage, _cost(usage), elapsed, started)
     try:
-        return json.loads(content)
+        data = json.loads(content)
     except json.JSONDecodeError:
         logger.warning(f"[{module}] 模型未返回有效 JSON，前 120 字：{content[:120]}")
         return {"error": "模型未返回有效 JSON", "raw": content}
+
+    if schema is None:
+        return data
+
+    try:
+        validated = schema.model_validate(data)
+    except ValidationError as e:
+        logger.error(
+            "[{}] 结构化输出校验失败（{} 处）：{}；原始内容前 200 字：{}",
+            module,
+            e.error_count(),
+            e.errors()[:3],
+            content[:200],
+        )
+        return {"error": "模型返回的 JSON 不符合约定结构", "raw": content}
+
+    return json.loads(validated.model_dump_json())
+
+
+def _schema_payload(module: str, schema: type[BaseModel]) -> dict:
+    """构造 json_schema 形式的 response_format。"""
+    return {
+        "type": "json_schema",
+        "json_schema": {"name": module, "schema": schema.model_json_schema()},
+    }
+
+
+def _schema_hint(messages: list[dict], schema: type[BaseModel]) -> list[dict]:
+    """降级路径：把 schema 作为系统约束附在消息末尾。"""
+    hint = "只输出符合以下 JSON Schema 的 JSON 对象，不要输出其他文字：\n" + json.dumps(
+        schema.model_json_schema(), ensure_ascii=False
+    )
+    return [*messages, {"role": "system", "content": hint}]
+
+
+def _looks_like_schema_unsupported(err: Exception) -> bool:
+    """粗判服务端是否不认 json_schema（400/404/422 且错误信息提到响应格式）。"""
+    status = getattr(err, "status_code", None) or getattr(
+        getattr(err, "response", None), "status_code", None
+    )
+    if status not in (400, 404, 422):
+        return False
+    text = str(err).lower()
+    return "response_format" in text or "json_schema" in text or "schema" in text
 
 
 def _cost(usage: dict | None) -> float:

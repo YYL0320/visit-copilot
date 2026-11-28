@@ -11,6 +11,7 @@ from . import db, index_sync, rag
 from .llm import json_call
 from .prompts.brief import build_brief_prompt
 from .prompts.minutes import build_minutes_prompt
+from .schemas import BriefOut, MinutesOut
 
 
 def generate_brief(
@@ -43,7 +44,7 @@ def generate_brief(
 
     _stage(on_stage, "generating")
     messages = build_brief_prompt(customer, visits, refs)
-    result = json_call(messages, module="brief")
+    result = json_call(messages, module="brief", schema=BriefOut)
     if not isinstance(result, dict) or "error" in result or not result:
         return {"error": str((result or {}).get("error") or "模型未返回有效简报，请稍后重试")}
 
@@ -93,7 +94,7 @@ def generate_minutes(
 
     _stage(on_stage, "generating")
     messages = build_minutes_prompt(raw_text, history)
-    result = json_call(messages, module="minutes")
+    result = json_call(messages, module="minutes", schema=MinutesOut)
     if not isinstance(result, dict) or "error" in result or not result:
         return {"error": str((result or {}).get("error") or "模型未返回有效纪要，请稍后重试")}
 
