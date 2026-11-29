@@ -906,6 +906,22 @@ def update_chunk_text(chunk_id: int, content: str, vec: str) -> None:
         conn.close()
 
 
+def update_doc_type(doc_name: str, doc_type: str) -> int:
+    """改某份文档全部 chunk 的类型标签，返回受影响行数。
+
+    只动元数据、不动正文与向量：doc_type 不参与向量计算，只用于检索过滤。
+    """
+    conn = _conn()
+    try:
+        cur = conn.execute(
+            "UPDATE chunk SET doc_type = ? WHERE doc_name = ?", (doc_type, doc_name)
+        )
+        conn.commit()
+        return cur.rowcount or 0
+    finally:
+        conn.close()
+
+
 # ---- 智能问答对话 chat ----
 # 会话与消息分两张表：会话列表页只查 chat_session（带一个计数子查询），
 # 消息内容单独按 session_id 取，避免列表页把所有历史正文一起读出来。

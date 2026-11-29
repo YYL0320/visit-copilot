@@ -196,6 +196,30 @@ def delete_customer(customer_id: int) -> int:
     return _delete_where({"customer_id": {"$eq": int(customer_id)}})
 
 
+def update_doc_type(doc_name: str, doc_type: str) -> int:
+    """改某文档全部分块的 metadata.doc_type（向量不变），返回更新条数。
+
+    过滤走的是 Chroma metadata，只改 SQLite 会让「按类型检索」两边不一致，
+    所以这里成对更新；失败时只记日志，SQLite 已是真相源，重建索引即可修正。
+    """
+    if not available():
+        return 0
+    try:
+        col = _collection(collection_name())
+        found = col.get(where={"doc_name": {"$eq": doc_name}}, include=["metadatas"])
+        ids = found.get("ids") or []
+        if not ids:
+            return 0
+        metas = [
+            {**(m or {}), "doc_type": doc_type} for m in (found.get("metadatas") or [])
+        ]
+        col.update(ids=ids, metadatas=metas)
+        return len(ids)
+    except Exception as e:
+        logger.warning("Chroma 更新 doc_type 失败（SQLite 已改，索引待重建）: %s", e)
+        return 0
+
+
 def reset() -> None:
     """清空当前集合并重建（重建索引用）。"""
     if not available():

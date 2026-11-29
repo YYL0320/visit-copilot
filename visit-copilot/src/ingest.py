@@ -19,6 +19,7 @@ import re
 from pathlib import Path
 
 from . import db, index_sync, vector_store
+from .config import get_settings
 from .embedding import bge_available, embed_many, embedding_backend
 
 # 分块参数
@@ -28,7 +29,12 @@ from .embedding import bge_available, embed_many, embedding_backend
 _CHUNK_SIZE = 400   # 目标块大小（字符数）
 _OVERLAP = 80       # 重叠字符数
 
-_SUPPORTED = {".md", ".markdown", ".txt"}
+# 直接按文本读的后缀
+_TEXT_SUFFIXES = {".md", ".markdown", ".txt"}
+# 目录扫描时接受的文件：文本 + `_extract_text` 能解析的二进制格式。
+# 二者必须分开：此前扫描只认文本后缀，导致放进 data/docs 的 pdf/docx
+# 永远不会被 `ingest_dir` 拾取（只能从界面上传）。
+_SCAN_SUFFIXES = _TEXT_SUFFIXES | {".pdf", ".docx"}
 
 # 文件名 -> 类型标签 的推断规则（按关键字匹配）
 _TYPE_HINTS = [
@@ -78,7 +84,7 @@ def _read_docx(path: Path) -> str:
 def _extract_text(path: Path) -> str:
     """按扩展名分发读取。"""
     suffix = path.suffix.lower()
-    if suffix in _SUPPORTED:
+    if suffix in _TEXT_SUFFIXES:
         return _read_text(path)
     if suffix == ".pdf":
         return _read_pdf(path)
@@ -239,12 +245,13 @@ def ingest_file(path: Path, doc_type: str = "other") -> int:
 def ingest_dir(dir_path: Path, doc_type: str | None = None) -> dict:
     """批量入库目录下全部支持的文件，返回 {文件名: chunk 数}。
 
-    doc_type 为 None 时按文件名自动推断。
+    扫描后缀 = 文本格式 + pdf/docx（见 `_SCAN_SUFFIXES`）。
+    doc_type 为 None 时按文件名自动推断；单个文件失败只记 -1，不动它已有的索引。
     """
     dir_path = Path(dir_path)
     result: dict[str, int] = {}
     for p in sorted(dir_path.iterdir()):
-        if p.is_file() and p.suffix.lower() in _SUPPORTED:
+        if p.is_file() and p.suffix.lower() in _SCAN_SUFFIXES:
             if p.name == "README.md":
                 continue  # README 是操作说明，不入库
             dt = doc_type or infer_doc_type(p.name)
@@ -254,6 +261,28 @@ def ingest_dir(dir_path: Path, doc_type: str | None = None) -> dict:
                 result[p.name] = -1
                 print(f"  [警告] {p.name} 入库失败: {e}")
     return result
+
+
+def _source_path(doc_name: str) -> Path | None:
+    """在 data/docs 里找某文档的源文件（找不到返回 None）。"""
+    path = get_settings().data_path / "docs" / doc_name
+    return path if path.is_file() and path.suffix.lower() in _SCAN_SUFFIXES else None
+
+
+def change_doc_type(doc_name: str, doc_type: str) -> int:
+    """改一份已入库文档的类型，返回分块数。
+
+    为什么不只改个字段：`doc_type == "faq"` 会走逐条问答切块（见 `ingest_file`），
+    所以「改成 / 改自 faq」等于换了一套切块方式，只改元数据会让正文与类型对不上。
+    源文件还在 data/docs 时直接重新解析入库（先算向量再删旧块，失败保留原索引）。
+    源文件已不在时（如经 HTTP `/kb/ingest` 上传后临时文件被清理）只能改元数据，
+    切块方式保持原样——要按新类型重切，需重新上传该文件。
+    """
+    doc_name = Path(doc_name).name
+    src = _source_path(doc_name)
+    if src is not None:
+        return ingest_file(src, doc_type)
+    return index_sync.update_doc_type(doc_name, doc_type)
 
 
 def rebuild_index(reset_store: bool = True) -> int:

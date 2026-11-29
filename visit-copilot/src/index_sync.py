@@ -146,6 +146,18 @@ def delete_customer(customer_id: int) -> None:
     db.delete_customer(customer_id)
 
 
+def update_doc_type(doc_name: str, doc_type: str) -> int:
+    """改某文档的类型标签（SQLite + Chroma 成对更新），返回分块数。
+
+    只改元数据、不重算向量，所以不过 `ensure_write_signature()`——那层保护针对的是
+    「写入另一种向量」，这里向量本身没动。会把切块方式也改掉的类型切换（如改成 faq）
+    由 `ingest.change_doc_type` 直接整篇重建。
+    """
+    n = db.update_doc_type(doc_name, doc_type)
+    vector_store.update_doc_type(doc_name, doc_type)
+    return n
+
+
 # ---------------- 客户私有分块：画像 / 拜访纪要 ----------------
 #
 # 命名约定（同一 doc_name 下可以有多个分块，按 doc_name 成对删除即可，无需前缀匹配）：

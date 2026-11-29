@@ -25,7 +25,7 @@ from functools import partial
 
 import streamlit as st
 
-from src import db, service, todos
+from src import db, ingest, service, todos
 from src.ui import session
 from src.ui.blocks.import_docs import rebuild_panel, upload_panel
 from src.ui.blocks.stats import esc, page_header, today_str
@@ -43,6 +43,7 @@ _DOC_TYPE = {
 
 # 公共知识库的类型：客户画像 / 拜访纪要是派生数据，这里不列
 _PUBLIC_TYPES = set(_DOC_TYPE)
+_DOC_TYPE_KEY = {v: k for k, v in _DOC_TYPE.items()}
 
 # 取多少份进内存（导出文件用全量；页面上每类收在一个折叠块里，展开才铺）
 _MAX_VISITS = 200
@@ -290,6 +291,45 @@ def _public_files() -> list[dict]:
         {"name": name, "tag": kind, "meta": "已入库"}
         for name, kind in sorted(groups.items())
     ]
+
+
+def _retag_panel(files: list[dict]) -> None:
+    """改公共资料的类型：上传时按文件名推断，推断错了原来没有别的改法。
+
+    改类型不只是换个标签：faq 走逐条问答切块，改成 / 改自 faq 会重新解析入库，
+    因此保存后分块数可能变化。
+    """
+    names = [f["name"] for f in files]
+    if not names:
+        return
+    current = {f["name"]: f["tag"] for f in files}
+    labels = list(_DOC_TYPE.values())
+
+    c1, c2, c3 = st.columns([3.2, 2, 1.3], vertical_alignment="bottom")
+    name = c1.selectbox("资料", names, key="mydata_retag_doc")
+    tag = current.get(name, "其他")
+    # key 必须带资料名：固定 key 时 Streamlit 会沿用上一次的选择、
+    # 忽略 index，换一份资料后类型不刷新，保存就会把新资料错改成上一份的类型。
+    label = c2.selectbox(
+        "类型",
+        labels,
+        index=labels.index(tag) if tag in labels else labels.index("其他"),
+        key=f"mydata_retag_type_{name}",
+    )
+    if not c3.button("保存类型", key="mydata_retag_go"):
+        return
+    if label == tag:
+        st.info("类型没有变化。")
+        return
+
+    with st.spinner("正在更新该资料的分块…"):
+        try:
+            n = ingest.change_doc_type(name, _DOC_TYPE_KEY[label])
+        except Exception as e:
+            st.error(f"修改失败：{e}")
+            return
+    _flash(f"「{name}」已改为「{label}」，共 {n} 个分块")
+    st.rerun()
 
 
 def _profile_ids() -> set[int]:
@@ -602,6 +642,7 @@ def page_my_data() -> None:
     with st.expander(f"公共资料 · {len(files)} 份（只列文件名）", expanded=False):
         if files:
             _rows(files)
+            _retag_panel(files)
         else:
             _empty("还没有公共资料。展开下面「导入资料」上传一份。")
 
