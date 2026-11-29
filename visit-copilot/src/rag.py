@@ -14,6 +14,7 @@ import logging
 import math
 import re
 from collections import Counter
+from functools import lru_cache
 
 from . import db, index_sync, telemetry, vector_store
 from .embedding import embed_query, embedding_signature
@@ -21,7 +22,35 @@ from .rerank import rerank
 
 logger = logging.getLogger(__name__)
 
+# 不装 jieba 时的退化切分：中文单字 + 英文/数字整词
 _TOKEN_RE = re.compile(r"[\u4e00-\u9fff]|[a-zA-Z0-9]+")
+_WORDY_RE = re.compile(r"[\u4e00-\u9fffA-Za-z0-9]")
+
+# 领域词典：默认词典会把这类术语切碎，BM25 的 IDF 也随之被稀释。
+# 这里只影响分词边界（不改语义），用 add_word 注册，权重取默认值。
+_DOMAIN_WORDS = (
+    "合规红线",
+    "异议处理",
+    "拜访前准备",
+    "拜访后复盘",
+    "沟通要点",
+    "客户关注点",
+    "下一步建议",
+    "遗留问题",
+    "话术要点",
+    "学术推广",
+    "科室会",
+    "适应症",
+    "脱敏",
+    "病历号",
+    "住院号",
+    "竞品",
+    "资料管理",
+    "版本管理",
+)
+
+_jieba = None
+_jieba_ready = False
 
 # 检索参数
 _VEC_TOP = 8
@@ -29,8 +58,44 @@ _BM25_TOP = 8
 _RRF_K = 60  # RRF 常数
 
 
-def _tokenize(text: str) -> list[str]:
-    return _TOKEN_RE.findall(text.lower())
+def _load_jieba():
+    """惰性加载 jieba 并注册领域词；未安装时返回 None（退回单字切分）。
+
+    惰性有两个原因：模块导入时不拖慢启动（jieba 首次要建前缀词典，约 0.5 秒），
+    且可选依赖缺失时整个检索流程仍能跑——只是术语召回弱一些。
+    """
+    global _jieba, _jieba_ready
+    if _jieba_ready:
+        return _jieba
+    try:
+        import jieba as _jb
+
+        _jb.setLogLevel(logging.WARNING)  # 否则每次初始化都往 stderr 打「Building prefix dict」
+        for word in _DOMAIN_WORDS:
+            _jb.add_word(word)
+        _jieba = _jb
+    except Exception as e:  # 未安装 / 词典加载失败
+        logger.info("jieba 不可用，BM25 退回单字切分: %s", e)
+        _jieba = None
+    _jieba_ready = True
+    return _jieba
+
+
+@lru_cache(maxsize=4096)
+def _tokenize(text: str) -> tuple[str, ...]:
+    """BM25 分词：中文按词（jieba 搜索模式），英文/数字按整词。
+
+    - 搜「合规红线」时，单字切分只能匹配「合/规/红/线」四个低 IDF 字，
+      谁提到「规」都可能被召回；按词切分后 idf 才有区分度。
+    - cut_for_search 会同时给出长词与子词（「合规红线」→ 合规/红线/合规红线），
+      术语被切得太粗时仍有细粒度命中，召回更稳。
+    - 结果缓存：同一批分块会被反复检索，重复分词纯属浪费。
+    """
+    text = (text or "").lower()
+    jb = _load_jieba()
+    if jb is None:
+        return tuple(_TOKEN_RE.findall(text))
+    return tuple(t for t in jb.cut_for_search(text) if _WORDY_RE.search(t))
 
 
 # ---- 向量检索 ----

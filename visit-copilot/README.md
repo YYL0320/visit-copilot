@@ -21,8 +21,8 @@
 
 | 指标 | 结果 | 复现 |
 |---|---|---|
-| 检索 Recall@5 | BM25 78.8% → 混合检索 **83.3%** → 混合+精排 **90.9%** | `python scripts/eval_retrieval.py` |
-| 口语化改写 Recall@5 | 69.2% → 混合 **84.6%** → 混合+精排 **100%** | 同上（paraphrase 类） |
+| 检索 Recall@5 | BM25 80.3% → 混合检索 **84.8%** → 混合+精排 **90.9%** | `python scripts/eval_retrieval.py` |
+| 口语化改写 Recall@5 | 76.9% → 混合 **84.6%** → 混合+精排 **100%** | 同上（paraphrase 类） |
 | 答案可溯源率 | **96.7%（29/30）** | `python scripts/eval_traceability.py` |
 | 原始记录保真度 | **100%** | `python scripts/eval_fidelity.py` |
 | 问答时延 | P95 2.1s / 平均 1.24s（n=79） | `src/llm.py` 审计日志 + 首页看板 |
@@ -30,7 +30,7 @@
 
 > 一个被更大样本推翻的结论：最初 18 条标注上 `hybrid + rerank`（91.7%）没有超过 `hybrid`（94.4%），
 > 据此把 rerank 默认关闭。标注集扩到 33 条、覆盖全部章节后，精排的作用反而清晰了——
-> nDCG@5 相对 BM25 提升从 +8.3% 变成 **+17.1%**，口语化改写 Recall@5 达 100%。
+> nDCG@5 相对 BM25 提升从 +11.5% 变成 **+20.7%**，口语化改写 Recall@5 达 100%。
 > 结论：小样本评测不足以给 rerank 定性。它仍默认关闭（多一次 API 调用、增加时延），
 > 需要时可以显式开启。评测过程见 [`../docs/blog/hybrid-retrieval.md`](../docs/blog/hybrid-retrieval.md)。
 
