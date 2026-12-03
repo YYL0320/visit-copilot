@@ -209,7 +209,7 @@ def page_home():
     for col, (num, title, desc) in zip(cols, steps):
         _html(
             f"""
-            <div style="background:#fff;border:1px solid #e2e7ea;border-radius:10px;
+            <div class="vc-step" style="background:#fff;border:1px solid #e2e7ea;border-radius:10px;
                         padding:1rem 1.1rem;height:100%;
                         box-shadow:0 1px 2px rgba(28,42,50,.04),0 4px 16px rgba(28,42,50,.06)">
               <div style="width:24px;height:24px;border-radius:50%;background:#e4f0ee;color:#1f6e63;

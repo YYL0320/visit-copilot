@@ -94,4 +94,4 @@ def can_manage_users() -> bool:
 
 def default_page() -> str:
     """每个角色登录后落在哪一页。"""
-    return {"admin": "overview", "manager": "team"}.get(role(), "home")
+    return {"admin": "overview"}.get(role(), "chat")
