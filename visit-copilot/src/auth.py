@@ -95,10 +95,6 @@ def role_label(role: str) -> str:
     return ROLES.get(role, {}).get("label", role or "未知角色")
 
 
-def role_icon(role: str) -> str:
-    return ROLES.get(role, {}).get("icon", "•")
-
-
 def scope_for(user: dict | None) -> list[int] | None:
     """当前账号能看的数据范围。
 

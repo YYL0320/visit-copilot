@@ -157,13 +157,17 @@ def _conn() -> sqlite3.Connection:
     settings.data_path.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(settings.db_path, timeout=_BUSY_TIMEOUT_S)
     conn.row_factory = sqlite3.Row
-    try:
-        conn.execute(f"PRAGMA busy_timeout = {int(_BUSY_TIMEOUT_S * 1000)}")
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("PRAGMA synchronous = NORMAL")
-        conn.execute("PRAGMA foreign_keys = ON")
-    except sqlite3.Error as e:  # 极端情况下（库被独占）不阻断业务，只是退回默认行为
-        logger.warning(f"设置 SQLite PRAGMA 失败，沿用默认值: {e}")
+    # 每项单独 try：任意一条失败不应连累后面的 PRAGMA（尤其 foreign_keys=ON）。
+    for pragma in (
+        f"busy_timeout = {int(_BUSY_TIMEOUT_S * 1000)}",
+        "journal_mode = WAL",
+        "synchronous = NORMAL",
+        "foreign_keys = ON",
+    ):
+        try:
+            conn.execute(f"PRAGMA {pragma}")
+        except sqlite3.Error as e:  # 极端情况下（库被独占）不阻断业务，只是退回默认行为
+            logger.warning(f"设置 SQLite PRAGMA {pragma} 失败，沿用默认值: {e}")
     return conn
 
 
@@ -201,6 +205,15 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "owner_id" not in cust_cols:
         conn.execute("ALTER TABLE customer ADD COLUMN owner_id INTEGER")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_customer_owner ON customer(owner_id)")
+    # 同名客户允许分属不同代表；同一代表下不允许重名。
+    # 旧库若已有冲突数据则不阻断启动，只记录告警，由使用者自行清理后重建。
+    try:
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_customer_name_owner "
+            "ON customer(name, owner_id)"
+        )
+    except sqlite3.IntegrityError as e:
+        logger.warning(f"客户唯一索引未建立（存在同名同归属记录）: {e}")
 
     chat_cols = {r["name"] for r in conn.execute("PRAGMA table_info(chat_session)").fetchall()}
     if "user_id" not in chat_cols:
@@ -266,37 +279,38 @@ def set_setting(key: str, value: str) -> None:
 def upsert_customer(customer: dict) -> int:
     """新增或更新客户，返回 customer_id。
 
-    依据 name 判断是否已存在；存在则更新其余字段。
-    owner_id（归属代表）只在显式传入时改写，避免编辑资料时把归属清空。
+    按 (name, owner_id) 判断是否已存在：同名客户分属不同代表时互不覆盖。
+    owner_id 未传时按「无归属」匹配；只有显式传入才改写归属，避免编辑资料时把归属清空。
+    更新时只写本次传入的字段，未传的列保持原值（批量导入不会清空 CSV 里没写的列）。
     """
     name = customer.get("name")
     if not name:
         raise ValueError("customer.name 不能为空")
+    owner = customer.get("owner_id")
     conn = _conn()
     try:
         row = conn.execute(
-            "SELECT id, owner_id FROM customer WHERE name = ?", (name,)
+            "SELECT id, owner_id FROM customer WHERE name = ? AND owner_id IS ?",
+            (name, owner),
         ).fetchone()
         now = _now()
         if row:
             cid = row["id"]
-            owner = customer["owner_id"] if "owner_id" in customer else row["owner_id"]
+            sets = []
+            params: list = []
+            for col in ("hospital", "department", "title", "focus", "notes"):
+                if col in customer:
+                    sets.append(f"{col}=?")
+                    params.append(customer.get(col))
+            if "owner_id" in customer:
+                sets.append("owner_id=?")
+                params.append(customer["owner_id"])
+            sets.append("updated_at=?")
+            params.append(now)
+            params.append(cid)
             conn.execute(
-                """
-                UPDATE customer SET hospital=?, department=?, title=?,
-                    focus=?, notes=?, owner_id=?, updated_at=?
-                WHERE id=?
-                """,
-                (
-                    customer.get("hospital"),
-                    customer.get("department"),
-                    customer.get("title"),
-                    customer.get("focus"),
-                    customer.get("notes"),
-                    owner,
-                    now,
-                    cid,
-                ),
+                f"UPDATE customer SET {', '.join(sets)} WHERE id=?",
+                params,
             )
         else:
             cur = conn.execute(
@@ -312,7 +326,7 @@ def upsert_customer(customer: dict) -> int:
                     customer.get("title"),
                     customer.get("focus"),
                     customer.get("notes"),
-                    customer.get("owner_id"),
+                    owner,
                     now,
                     now,
                 ),
@@ -491,32 +505,47 @@ def delete_customer(customer_id: int) -> None:
 
 
 def import_customers(rows: list[dict], owner_id: int | None = None) -> tuple[int, int]:
-    """批量导入客户（按姓名去重：存在则更新，不存在则新增）。
+    """批量导入客户（按 (姓名, 归属代表) 去重：存在则更新，不存在则新增）。
 
-    owner_id：新导入的客户统一归到这位代表名下；已存在的客户不改归属。
+    owner_id：这批客户统一归到这位代表名下；只有同名且同归属的客户才会被更新，
+    不会覆盖其他代表名下的同名客户，也不会改动 CSV 中未出现的字段。
     返回 (新增数, 更新数)。
     """
     created = updated = 0
-    existing = {c["name"] for c in list_customers()}
+    existing = {(c["name"], c["owner_id"]) for c in list_customers()}
     for row in rows:
         name = (row.get("name") or "").strip()
         if not name:
             continue
-        if name in existing:
+        key = (name, owner_id)
+        item = {**row, "name": name, "owner_id": owner_id}
+        if key in existing:
             updated += 1
-            upsert_customer(row)
         else:
             created += 1
-            existing.add(name)
-            upsert_customer({**row, "owner_id": owner_id})
+            existing.add(key)
+        upsert_customer(item)
     return created, updated
 
 
 def reset_db() -> None:
-    """清空业务数据（客户/拜访/简报），保留知识库 chunk（仅演示/测试用）。"""
+    """清空业务数据（客户/拜访/点评/简报/客户分块/问答会话），保留公共知识库 chunk。
+
+    仅演示与测试使用。删除顺序遵守外键依赖：先子表后父表。
+    """
     conn = _conn()
     try:
-        conn.executescript("DELETE FROM visit; DELETE FROM brief; DELETE FROM customer;")
+        conn.executescript(
+            """
+            DELETE FROM visit_comment;
+            DELETE FROM visit;
+            DELETE FROM brief;
+            DELETE FROM chunk WHERE customer_id IS NOT NULL;
+            DELETE FROM chat_message;
+            DELETE FROM chat_session;
+            DELETE FROM customer;
+            """
+        )
         conn.commit()
     finally:
         conn.close()
@@ -833,11 +862,6 @@ def chunk_vecs(ids: list[int]) -> dict[int, str]:
         conn.close()
 
 
-def chunks_for_customer(customer_id: int) -> list[dict]:
-    """返回某客户自己的全部增量分块（不含知识库公共文档）。"""
-    return all_chunks(customer_id=customer_id)
-
-
 def chunk_stats(owner_ids=None) -> dict:
     """返回入库统计：文档数、分块数、类型分布。
 
@@ -991,17 +1015,6 @@ def attach_orphan_chat_sessions(user_id: int) -> None:
         conn.close()
 
 
-def rename_chat_session(session_id: int, title: str) -> None:
-    """改会话标题。"""
-    name = (title or "").strip()[:60] or "新对话"
-    conn = _conn()
-    try:
-        conn.execute("UPDATE chat_session SET title = ? WHERE id = ?", (name, session_id))
-        conn.commit()
-    finally:
-        conn.close()
-
-
 def touch_chat_session(session_id: int) -> None:
     """刷新会话活跃时间，让最近用过的排到列表最前。"""
     conn = _conn()
@@ -1055,30 +1068,6 @@ def list_chat_messages(session_id: int) -> list[dict]:
             (session_id,),
         ).fetchall()
         return [dict(r) for r in rows]
-    finally:
-        conn.close()
-
-
-def count_chat_messages(session_id: int) -> int:
-    """某会话的消息条数。"""
-    conn = _conn()
-    try:
-        return conn.execute(
-            "SELECT COUNT(*) AS c FROM chat_message WHERE session_id = ?", (session_id,)
-        ).fetchone()["c"]
-    finally:
-        conn.close()
-
-
-def clear_chat_sessions() -> int:
-    """清空全部会话，返回删除的会话数。"""
-    conn = _conn()
-    try:
-        n = conn.execute("SELECT COUNT(*) AS c FROM chat_session").fetchone()["c"]
-        conn.execute("DELETE FROM chat_message")
-        conn.execute("DELETE FROM chat_session")
-        conn.commit()
-        return int(n)
     finally:
         conn.close()
 

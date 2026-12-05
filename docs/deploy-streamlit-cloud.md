@@ -5,9 +5,7 @@
 
 ## 0. 前置检查
 
-- [ ] 代码已推到 GitHub（当前 remote：`https://github.com/YYL0320/-.git`）。
-      **建议先把仓库改个正式名字**（GitHub → Settings → Rename，例如 `visit-copilot`），
-      带 `-` 的仓库名不便分享，也不够专业。
+- [ ] 代码已推到 GitHub（当前 remote：`https://github.com/YYL0320/visit-copilot.git`）。
 - [ ] `.env`、`.streamlit/secrets.toml` 没有被提交（已在 `.gitignore`）。
 - [ ] 准备好一个可用的 `DEEPSEEK_API_KEY`（公开展示会产生少量调用费用，建议设额度上限）。
 

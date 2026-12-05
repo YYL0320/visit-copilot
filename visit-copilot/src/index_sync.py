@@ -41,10 +41,15 @@ def ensure_write_signature() -> None:
     `rebuild_index` 本身不调用它——重建正是用来迁移向量空间的。
     """
     stored = stored_signature()
-    if not stored:
-        return
     if int(db.chunk_stats().get("chunk_count") or 0) == 0:
         return
+    if not stored:
+        # 有分块却没有指纹：无法确认这些向量由哪个模型生成。
+        # 直接放行会让新块的向量混进未知向量空间，且此后永远不会触发 mismatch。
+        raise RuntimeError(
+            "库里已有分块但没有向量指纹（旧数据），无法确认向量空间是否一致。"
+            "请先重建一次向量索引，再继续写入。"
+        )
     current = embedding_signature()
     if stored != current:
         raise RuntimeError(
@@ -87,6 +92,9 @@ def add_chunk(
         doc_name, doc_type, content, page=page, vec=_vec_json(vec), customer_id=customer_id
     )
     vector_store.upsert([_row(doc_id, doc_name, doc_type, content, page, vec, customer_id)])
+    if not stored_signature():
+        # 首次写入即固化向量空间指纹：此后只靠画像/纪要建索引的库也有保护。
+        mark_signature()
     return doc_id
 
 
@@ -125,6 +133,8 @@ def add_chunks(items: list[dict]) -> list[int]:
         )
 
     vector_store.upsert(rows)
+    if not stored_signature():
+        mark_signature()
     return ids
 
 

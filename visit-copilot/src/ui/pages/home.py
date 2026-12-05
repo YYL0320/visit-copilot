@@ -98,14 +98,14 @@ def _render_todo_reminders(scope=None):
 
     # 渲染顺序：逾期 → 今日 → 即将，每项一个可点击按钮（跳转到该客户档案）
     for group_key in ("overdue", "today", "upcoming"):
-        for it, days_text, (bg, fg) in grouped[group_key]:
+        for idx, (it, days_text, (bg, fg)) in enumerate(grouped[group_key]):
             who = it["customer_name"]
             hosp = it.get("hospital") or ""
             sub = f"{hosp} · {it['task']}" if hosp else it["task"]
             label = f"⏱ {who}　{days_text}"
             if st.button(
                 label,
-                key=f"todo_remind_{it['customer_id']}_{it['visit_id']}_{it['task'][:12]}",
+                key=f"todo_remind_{it['visit_id']}_{idx}",
                 help=f"{sub}\n点击跳转到「{who}」的客户档案",
                 use_container_width=True,
             ):

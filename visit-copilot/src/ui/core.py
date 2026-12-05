@@ -91,8 +91,15 @@ def _parse_due(s: str | None) -> date | None:
 
 
 def _pop_keys(prefix: str):
-    """立刻清掉某一批 widget 的 session 值（只能在该 widget 尚未实例化时调用）。"""
-    for k in [k for k in st.session_state.keys() if str(k).startswith(prefix)]:
+    """立刻清掉某一批 widget 的 session 值（只能在该 widget 尚未实例化时调用）。
+
+    匹配规则：完全等于 prefix，或以 `prefix_` 开头。
+    只用 startswith 会让「_ev1」误删「_ev12_xxx」的状态。
+    """
+    for k in [
+        k for k in st.session_state.keys()
+        if str(k) == prefix or str(k).startswith(prefix + "_")
+    ]:
         st.session_state.pop(k, None)
 
 

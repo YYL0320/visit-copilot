@@ -47,8 +47,37 @@ def _client():
         api_key=settings.deepseek_api_key,
         base_url=settings.llm_base_url,
         timeout=settings.llm_timeout,
-        max_retries=settings.llm_max_retries,
+        # 重试由 _create() 统一控制，以便带上总时限；SDK 自身不再重试。
+        max_retries=0,
     )
+
+
+def _create(client, deadline: float, **kwargs):
+    """带总时限的补全调用：单次超时取 llm_timeout 与剩余时间的较小值。
+
+    SDK 的 max_retries 只在单次请求内生效，叠加起来没有上界；
+    这里改为自己重试，并保证整次调用不超过 llm_total_timeout。
+    """
+    import openai
+
+    settings = get_settings()
+    attempts = max(1, int(settings.llm_max_retries) + 1)
+    last_err: Exception | None = None
+    for i in range(attempts):
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            break
+        try:
+            return client.chat.completions.create(
+                timeout=min(settings.llm_timeout, remaining), **kwargs
+            )
+        except (openai.APITimeoutError, openai.APIConnectionError, openai.RateLimitError) as e:
+            last_err = e
+            if i < attempts - 1:
+                time.sleep(min(1.5 * (i + 1), max(0.0, deadline - time.time())))
+    if last_err is not None:
+        raise last_err
+    raise TimeoutError(f"模型调用超过总时限 {settings.llm_total_timeout:.0f} 秒")
 
 
 def _friendly_error(e: Exception) -> str:
@@ -120,6 +149,7 @@ def chat(messages: list[dict], temperature: float = 0.3, module: str = "chat") -
         return _offline_notice
 
     started = time.time()
+    deadline = started + settings.llm_total_timeout
     with telemetry.span(
         f"llm.{module}",
         **{
@@ -130,7 +160,9 @@ def chat(messages: list[dict], temperature: float = 0.3, module: str = "chat") -
         },
     ) as sp:
         try:
-            resp = client.chat.completions.create(
+            resp = _create(
+                client,
+                deadline,
                 model=settings.llm_model,
                 messages=messages,
                 temperature=temperature,
@@ -162,6 +194,7 @@ def chat_with_tools(messages: list[dict], tools: list[dict], module: str = "agen
         raise LLMError(_offline_notice)
 
     started = time.time()
+    deadline = started + settings.llm_total_timeout
     with telemetry.span(
         f"llm.{module}.tools",
         **{
@@ -172,7 +205,9 @@ def chat_with_tools(messages: list[dict], tools: list[dict], module: str = "agen
         },
     ) as sp:
         try:
-            resp = client.chat.completions.create(
+            resp = _create(
+                client,
+                deadline,
                 model=settings.llm_model,
                 messages=messages,
                 tools=tools,
@@ -239,6 +274,7 @@ def json_call(
         return {"error": _offline_notice}
 
     started = time.time()
+    deadline = started + settings.llm_total_timeout
     use_schema = bool(schema) and _schema_supported
     response_format = (
         _schema_payload(module, schema) if use_schema else {"type": "json_object"}
@@ -253,7 +289,9 @@ def json_call(
     }
     try:
         with telemetry.span(f"llm.{module}", **span_attrs):
-            resp = client.chat.completions.create(
+            resp = _create(
+                client,
+                deadline,
                 model=settings.llm_model,
                 messages=messages,
                 temperature=0,
@@ -270,7 +308,9 @@ def json_call(
                 with telemetry.span(
                     f"llm.{module}", **{**span_attrs, "llm.response_format": "json_object_fallback"}
                 ):
-                    resp = client.chat.completions.create(
+                    resp = _create(
+                        client,
+                        deadline,
                         model=settings.llm_model,
                         messages=_schema_hint(messages, schema),
                         temperature=0,

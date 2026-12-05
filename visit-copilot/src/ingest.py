@@ -299,6 +299,14 @@ def rebuild_index(reset_store: bool = True) -> int:
 
     if embedding_backend() == "bge" and not bge_available():
         raise RuntimeError("bge 不可用，拒绝重建（否则会把哈希向量写入 bge 索引）")
+    # auto 模式下 bge 加载失败时 embedding_backend() 会返回 hash——
+    # 若不拦住，重建会静默把语义索引降级成哈希向量并改写指纹，之后不再有告警。
+    stored = index_sync.stored_signature() or ""
+    if stored.split(":", 1)[0] == "bge" and embedding_backend() != "bge":
+        raise RuntimeError(
+            "现有索引由 bge 生成，但当前 bge 不可用（已降级为哈希）。"
+            "重建会用哈希向量覆盖语义索引，已拒绝；请先解决模型加载问题。"
+        )
 
     vecs = embed_many([c["content"] for c in chunks])  # 失败则整个流程中止，旧数据不动
 

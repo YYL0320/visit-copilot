@@ -51,7 +51,7 @@ def _member_rows(reps: list[dict]) -> None:
         for r in reps:
             c1, c2, c3, c4, c5, c6 = st.columns(ratios)
             c1.markdown(
-                f"**{r['display_name']}**<br>"
+                f"**{esc(r['display_name'])}**<br>"
                 f"<span class='vc-muted'>{esc(r.get('team') or '未设团队')}</span>",
                 unsafe_allow_html=True,
             )
@@ -102,14 +102,17 @@ def _followups(scope) -> None:
         return
 
     rows.sort(key=lambda x: (x[0], x[3].get("due") or ""))
+    # 地区经理不看沟通内容：待办原文属于拜访内容，经理只看到「有一项待跟进」与客户信息。
+    can_read = session.can_read_visit_content()
     for _, label, tone, it in rows[:12]:
         who = it["customer_name"]
         hosp = it.get("hospital") or ""
+        task = esc(it["task"]) if can_read else "一项待跟进事项"
         _html(f"""
             <div class="vc-row" style="border:1px solid #eef2f3;margin-bottom:4px">
               {chip(label, tone)}
               <div style="flex:1;min-width:0">
-                <div style="font-size:.86rem;color:#1c2a32">{esc(it['task'])}</div>
+                <div style="font-size:.86rem;color:#1c2a32">{task}</div>
                 <div class="vc-muted">{esc(who)}{' · ' + esc(hosp) if hosp else ''}</div>
               </div>
             </div>

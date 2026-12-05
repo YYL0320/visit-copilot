@@ -4,7 +4,7 @@
 > 在新标注集上精排**不再是负结果**：Recall@5 从混合的 84.8% 提升到 90.9%，nDCG@5 相对 BM25 增益
 > 从 +11.5% 变为 +20.7%。原文保留不动，结论修正见[第 8 节](#8-后续标注集扩到-33-条后结论反转)。
 
-> 项目：[VisitCopilot](https://github.com/YYL0320/-)（智能拜访工作台）
+> 项目：[VisitCopilot](https://github.com/YYL0320/visit-copilot)（智能拜访工作台）
 > 代码：`visit-copilot/src/rag.py`、`embedding.py`、`rerank.py`
 > 复现：`python scripts/eval_retrieval.py`
 

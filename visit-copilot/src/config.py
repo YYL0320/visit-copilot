@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     llm_timeout: float = 60.0
     # 失败重试次数（仅对 429 / 5xx / 连接错误生效）
     llm_max_retries: int = 2
+    # 一次业务调用的总时限（秒，含重试）。避免「单次 60s × 3 次」把界面卡满 3 分钟。
+    llm_total_timeout: float = 150.0
 
     # 本地 Embedding
     embedding_model: str = "BAAI/bge-small-zh-v1.5"

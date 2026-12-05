@@ -187,10 +187,10 @@ def _form_import_customers():
     if st.button("确认导入", type="primary"):
         created, updated = db.import_customers(rows, owner_id=owner_id)
         # 画像分块跟着档案重建（只重建这批客户，不碰库里其他人）
-        by_name = {c["name"]: c["id"] for c in db.list_customers()}
+        by_key = {(c["name"], c["owner_id"]): c["id"] for c in db.list_customers()}
         failed = 0
         for r in rows:
-            cid = by_name.get((r.get("name") or "").strip())
+            cid = by_key.get(((r.get("name") or "").strip(), owner_id))
             if not cid:
                 continue
             try:

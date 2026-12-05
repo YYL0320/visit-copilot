@@ -30,6 +30,7 @@ import math
 import os
 import re
 import threading
+import time
 from pathlib import Path
 
 # 本机装了 TensorFlow(Keras 3)，transformers 的 TF 集成与其不兼容会直接抛错。
@@ -50,6 +51,9 @@ _bge_available: bool | None = None
 _bge_model = None
 # 最近一次加载失败的真实原因（不再静默吞掉，供界面与日志展示）
 _bge_error: str | None = None
+# 加载失败后的冷却截止时间：到点后允许自动重试，避免一次网络抖动导致进程内永久降级
+_BGE_RETRY_SECONDS = 300.0
+_bge_retry_at: float = 0.0
 
 # 模型加载锁（关键）：
 # transformers 的元设备(meta device)初始化是进程级全局状态，非线程安全。
@@ -155,13 +159,16 @@ def _load_bge_model():
     线程安全：用双重检查 + 全局锁。快路径不加锁（已加载时零开销），
     只有首次加载会串行化——宁可让第二个会话等 20 秒，也不能并发崩掉后全体降级。
     """
-    global _bge_model, _bge_error
+    global _bge_model, _bge_error, _bge_retry_at
     if _bge_model is not None:  # 快路径
-        return _bge_model
+        if _bge_model is not False or time.time() >= _bge_retry_at:
+            return _bge_model
 
     with _bge_lock:
         if _bge_model is not None:  # 双重检查：排队的线程直接复用
-            return _bge_model
+            if _bge_model is not False or time.time() >= _bge_retry_at:
+                return _bge_model
+            _bge_model = None  # 失败缓存已过期，重新尝试加载
 
         settings = get_settings()
         if settings.hf_offline:
@@ -175,6 +182,7 @@ def _load_bge_model():
             _bge_error = f"sentence-transformers 未安装或导入失败：{type(e).__name__}: {e}"
             logger.warning(_bge_error)
             _bge_model = False
+            _bge_retry_at = time.time() + _BGE_RETRY_SECONDS
             return _bge_model
 
         ref = _resolve_model_ref()
@@ -184,8 +192,9 @@ def _load_bge_model():
             _bge_error = None
         except Exception as e:
             _bge_error = f"模型加载失败（{ref}）：{type(e).__name__}: {e}"
-            logger.warning("%s；本次回退哈希向量。", _bge_error)
+            logger.warning("%s；本次回退哈希向量，%d 秒后自动重试。", _bge_error, _BGE_RETRY_SECONDS)
             _bge_model = False
+            _bge_retry_at = time.time() + _BGE_RETRY_SECONDS
         return _bge_model
 
 
@@ -195,11 +204,12 @@ def reset_bge() -> None:
     用途：加载失败后本进程会永久缓存 False，即使环境恢复也不会重试。
     重建索引/用户点击重试前调用本函数清空状态即可。
     """
-    global _bge_model, _bge_error, _bge_available
+    global _bge_model, _bge_error, _bge_available, _bge_retry_at
     with _bge_lock:
         _bge_model = None
         _bge_error = None
         _bge_available = None
+        _bge_retry_at = 0.0
         logger.info("已重置 embedding 模型加载状态")
 
 
@@ -219,9 +229,11 @@ def bge_embed(text: str) -> list[float]:
 
 
 def bge_available() -> bool:
-    """探测 bge 语义向量是否可用（结果缓存）。"""
+    """探测 bge 语义向量是否可用（结果缓存，失败后按冷却时间自动重试）。"""
     global _bge_available
-    if _bge_available is None:
+    if _bge_available is None or (
+        _bge_available is False and time.time() >= _bge_retry_at
+    ):
         _bge_available = bool(_load_bge_model())
     return _bge_available
 
@@ -284,18 +296,6 @@ def probe_backend() -> str:
     if mode == "bge":
         return "bge"
     return "bge" if _local_model_dir(get_settings().embedding_model) else "hash"
-
-
-def bge_status() -> dict:
-    """bge 模型加载状态（供界面展示，会触发加载）。"""
-    ok = bge_available()
-    return {
-        "available": ok,
-        "backend": embedding_backend(),
-        "model": get_settings().embedding_model,
-        "ref": _resolve_model_ref() if ok else "",
-        "error": _bge_error,
-    }
 
 
 def embed(text: str) -> list[float]:

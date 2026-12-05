@@ -59,14 +59,19 @@ def upload_panel() -> None:
     ok: list[str] = []
     err: list[str] = []
     for f in files:
-        dest = target / f.name
-        dest.write_bytes(f.getvalue())
+        # 只取文件名，防止上传名里带 ../ 把文件写到 docs 目录之外
+        name = Path(f.name or "").name
+        if not name:
+            err.append(f"{f.name}：文件名无效")
+            continue
+        dest = target / name
         try:
-            dt = ingest.infer_doc_type(f.name)
+            dest.write_bytes(f.getvalue())
+            dt = ingest.infer_doc_type(name)
             n = ingest.ingest_file(dest, dt)
-            ok.append(f"{f.name}：{n} 个分块（类型 {dt}）")
+            ok.append(f"{name}：{n} 个分块（类型 {dt}）")
         except Exception as e:  # 单个文件失败不影响其余
-            err.append(f"{f.name}：{e}")
+            err.append(f"{name}：{e}")
 
     st.session_state[_MSG_KEY] = (ok, err)
     st.rerun()

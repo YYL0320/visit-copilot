@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 
-from . import db, index_sync, rag
+from . import db, index_sync, rag, scope
 from .llm import json_call
 from .prompts.brief import build_brief_prompt
 from .prompts.minutes import build_minutes_prompt
@@ -29,9 +29,21 @@ def generate_brief(
     customer = db.get_customer(customer_id)
     if not customer:
         return {"error": f"客户不存在: id={customer_id}"}
+    # 数据范围与内容权限兜底：API/MCP 会把当前账号的 scope 写进 contextvar；
+    # 脚本与界面调用时默认为「不限」，由页面自己做入口校验。
+    owner_ids = scope.get_owner_ids()
+    if owner_ids is not None and customer.get("owner_id") not in owner_ids:
+        return {"error": "客户不存在"}
+    if not scope.can_read_content():
+        return {"error": "当前角色无权读取拜访沟通内容"}
 
     if visit_ids:
-        visits = [v for v in (db.get_visit(i) for i in visit_ids) if v]
+        visits = []
+        for vid in visit_ids:
+            v = db.get_visit(vid)
+            if not v or v.get("customer_id") != customer_id:
+                return {"error": f"拜访记录不属于该客户: id={vid}"}
+            visits.append(v)
         # 按拜访日期倒序，跟默认行为保持一致
         visits.sort(key=lambda v: (v.get("visit_date") or "", v.get("id") or 0), reverse=True)
     else:
@@ -89,8 +101,9 @@ def generate_minutes(
     history: list[dict] = []
     for vid in history_visit_ids or []:
         v = db.get_visit(vid)
-        if v:
-            history.append(v)
+        if not v or v.get("customer_id") != customer_id:
+            return {"error": f"拜访记录不属于该客户: id={vid}"}
+        history.append(v)
 
     _stage(on_stage, "generating")
     messages = build_minutes_prompt(raw_text, history)

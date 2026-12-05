@@ -86,14 +86,18 @@ def _apply_scope(user: dict) -> None:
     scope.set_can_read_content(auth.can_read_visit_content(user))
 
 
-def current_user(authorization: str | None = Header(default=None)) -> dict:
-    """从 Bearer 令牌解析当前账号，并绑定本次请求的数据范围。"""
+async def current_user(authorization: str | None = Header(default=None)) -> dict:
+    """从 Bearer 令牌解析当前账号，并绑定本次请求的数据范围。
+
+    保持 async：同步依赖会被 FastAPI 丢进线程池执行，里面设置的 contextvar
+    不会回传到请求上下文；async 依赖与端点共享同一任务上下文，scope 才真正生效。
+    """
     if not authorization or not authorization.lower().startswith("bearer "):
         raise _unauthorized()
     user_id = security.verify_token(authorization.split(" ", 1)[1].strip())
     if user_id is None:
         raise _unauthorized()
-    user = db.get_user(user_id)
+    user = await run_in_threadpool(db.get_user, user_id)
     if not user or not user.get("active"):
         raise _unauthorized("账号已停用或不存在")
     user.pop("password_hash", None)
@@ -201,6 +205,14 @@ def _brief_runner(customer_id: int, visit_ids: list[int] | None):
     return lambda emit: service.generate_brief(customer_id, visit_ids, emit)
 
 
+async def _validate_visit_ids(customer_id: int, visit_ids: list[int] | None) -> None:
+    """参考记录必须属于该客户，避免把他人拜访内容带进简报/纪要上下文。"""
+    for vid in visit_ids or []:
+        v = await run_in_threadpool(db.get_visit, vid)
+        if not v or v.get("customer_id") != customer_id:
+            raise HTTPException(status_code=400, detail=f"拜访记录不属于该客户: id={vid}")
+
+
 def _minutes_runner(req: MinutesRequest):
     return lambda emit: service.generate_minutes(
         req.customer_id,
@@ -213,10 +225,11 @@ def _minutes_runner(req: MinutesRequest):
 
 
 @app.post("/visits/brief", tags=["visits"])
-async def create_brief(req: BriefRequest, user: dict = Depends(current_user)) -> dict:
+async def create_brief(req: BriefRequest, user: dict = Depends(require_editor)) -> dict:
     customer = await run_in_threadpool(db.get_customer, req.customer_id)
     if not _can_access(user, customer):
         raise HTTPException(status_code=404, detail="客户不存在")
+    await _validate_visit_ids(req.customer_id, req.visit_ids)
     result = await run_in_threadpool(service.generate_brief, req.customer_id, req.visit_ids)
     if "error" in result:
         raise HTTPException(status_code=502, detail=result["error"])
@@ -225,19 +238,21 @@ async def create_brief(req: BriefRequest, user: dict = Depends(current_user)) ->
 
 @app.post("/visits/brief/stream", tags=["visits"])
 async def stream_brief(
-    req: BriefRequest, user: dict = Depends(current_user)
+    req: BriefRequest, user: dict = Depends(require_editor)
 ) -> StreamingResponse:
     customer = await run_in_threadpool(db.get_customer, req.customer_id)
     if not _can_access(user, customer):
         raise HTTPException(status_code=404, detail="客户不存在")
+    await _validate_visit_ids(req.customer_id, req.visit_ids)
     return _event_stream(_brief_runner(req.customer_id, req.visit_ids))
 
 
 @app.post("/visits/minutes", tags=["visits"])
-async def create_minutes(req: MinutesRequest, user: dict = Depends(current_user)) -> dict:
+async def create_minutes(req: MinutesRequest, user: dict = Depends(require_editor)) -> dict:
     customer = await run_in_threadpool(db.get_customer, req.customer_id)
     if not _can_access(user, customer):
         raise HTTPException(status_code=404, detail="客户不存在")
+    await _validate_visit_ids(req.customer_id, req.history_visit_ids)
     result = await run_in_threadpool(
         service.generate_minutes,
         req.customer_id,
@@ -253,11 +268,12 @@ async def create_minutes(req: MinutesRequest, user: dict = Depends(current_user)
 
 @app.post("/visits/minutes/stream", tags=["visits"])
 async def stream_minutes(
-    req: MinutesRequest, user: dict = Depends(current_user)
+    req: MinutesRequest, user: dict = Depends(require_editor)
 ) -> StreamingResponse:
     customer = await run_in_threadpool(db.get_customer, req.customer_id)
     if not _can_access(user, customer):
         raise HTTPException(status_code=404, detail="客户不存在")
+    await _validate_visit_ids(req.customer_id, req.history_visit_ids)
     return _event_stream(_minutes_runner(req))
 
 
