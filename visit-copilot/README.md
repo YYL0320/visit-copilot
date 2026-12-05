@@ -56,7 +56,7 @@
 
 > 说明：原设计中的内容拦截已按使用者要求移除，上传或粘贴的记录**原样保存**，不做任何改写，可随时点「显示原始记录」查看原文。
 
-详细需求见 [`docs/PRD.md`](docs/PRD.md)。
+详细需求见 [`../product/prd/VisitCopilot-PRD-v2.0.md`](../product/prd/VisitCopilot-PRD-v2.0.md)（v1.0 归档在 `product/prd/v1.0/`）。
 
 ## 目录结构
 
@@ -67,7 +67,7 @@ visit-copilot/
 ├─ requirements.txt        # 依赖清单
 ├─ pyproject.toml          # 依赖声明（可选 editable 安装）
 ├─ README.md               # 本文件
-├─ docs/PRD.md             # 产品需求文档
+├─ docs/                   # 应用侧补充文档
 ├─ data/
 │  ├─ docs/                # 公共资料源文件（含演示数据 + 替换清单）
 │  ├─ audit/               # 审计日志（jsonl）
@@ -99,7 +99,7 @@ visit-copilot/
 │  │  ├─ nav.py            # 按角色给菜单 + 当前账号卡片 + 状态页脚
 │  │  ├─ blocks/           # 可复用界面块：todo / visit / brief / indexing / stats / recorder（录音）
 │  │  └─ pages/            # 登录 + 三角色页面 + 业务页
-│  └─ api.py               # FastAPI 路由（预留，暂未启用）
+│  └─ api.py               # FastAPI 路由（HTTP 服务层，见下方「HTTP API」）
 ├─ app.py                  # Streamlit 入口（配置 + 登录拦截 + 按角色分发）
 └─ scripts/
    ├─ seed_demo.py         # 造演示客户跑通链路
@@ -176,6 +176,7 @@ python -m streamlit run app.py
 | `python scripts/eval_quality.py --limit 8` | 生成质量（LLM-as-judge：忠实度 ≥0.7、引用率 ≥90%，不达标退出码 1） | 改了 prompt / 检索 / 结构化输出后 |
 | `python scripts/eval_fidelity.py` | 原始记录保真度（上传文件 vs「显示原始记录」逐字比对） | 改了读文件逻辑后 |
 | `python scripts/api_smoke.py` | HTTP 服务层冒烟（鉴权、数据隔离、错误映射，用临时数据目录） | 改了 `src/api.py` / `security.py` 后 |
+| `python -m unittest discover -s tests -t . -v` | 最小回归测试（客户归属隔离、清库、asr 会话回收；用临时数据目录） | 改动 `src/db.py` / `asr.py` / `service.py` 后 |
 
 `eval_retrieval.py` 用固定标注集（33 条，分「语义改写 / 术语 / 长句」三类，覆盖全部演示章节）输出 Recall@5、
 MRR@10、nDCG@5，并给出相对 BM25 的提升幅度；`--verbose` 看逐条明细，`--json` 出机器可读结果，

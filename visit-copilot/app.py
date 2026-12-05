@@ -57,7 +57,6 @@ from src.ui.nav import _sidebar, pages_for
 from src.ui.pages.chat import page_chat
 from src.ui.pages.customers import page_customers
 from src.ui.pages.database import page_database
-from src.ui.pages.home import page_home
 from src.ui.pages.login import page_login
 from src.ui.pages.minutes import page_minutes
 from src.ui.pages.my_data import page_my_data
@@ -71,7 +70,6 @@ st.set_page_config(page_title="VisitCopilot · 智能拜访工作台", page_icon
 def _dispatch(page: str) -> None:
     """页面 key → 渲染函数。key 与 nav.PAGES 一一对应。"""
     renderers = {
-        "home": page_home,
         "overview": page_overview,
         "team": page_team,
         "counts": page_visit_counts,
@@ -83,7 +81,7 @@ def _dispatch(page: str) -> None:
         "minutes": page_minutes,
         "db": page_database,
     }
-    renderers.get(page, page_home)()
+    renderers.get(page, page_chat)()
 
 
 def main():

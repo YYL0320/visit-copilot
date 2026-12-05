@@ -39,37 +39,41 @@ def _member_rows(reps: list[dict]) -> None:
         return
 
     ratios = [1.7, 0.7, 1.0, 0.9, 0.9, 0.8]
-    head = st.columns(ratios)
-    for col, text in zip(head, ["代表", "客户", "近 30 天拜访", "待办", "最近拜访", ""]):
-        _html(f"<span style='color:#8a98a0;font-size:.76rem'>{text}</span>", col)
-    _html("<hr style='margin:2px 0 8px 0;border:none;border-top:1px solid #eef2f3'>")
+    # 表头与行分开包一层带 key 的容器：手机端由主题 CSS 隐藏表头、
+    # 把每行重排成一张卡片，桌面端结构不变。
+    with st.container(key="team_head"):
+        head = st.columns(ratios)
+        for col, text in zip(head, ["代表", "客户", "近 30 天拜访", "待办", "最近拜访", ""]):
+            _html(f"<span style='color:#8a98a0;font-size:.76rem'>{text}</span>", col)
+        _html("<hr style='margin:2px 0 8px 0;border:none;border-top:1px solid #eef2f3'>")
 
-    for r in reps:
-        c1, c2, c3, c4, c5, c6 = st.columns(ratios)
-        c1.markdown(
-            f"**{r['display_name']}**<br>"
-            f"<span class='vc-muted'>{esc(r.get('team') or '未设团队')}</span>",
-            unsafe_allow_html=True,
-        )
-        c2.write(r.get("customers", 0))
-        c3.write(f"{r.get('visits_recent', 0)} 次")
-        pending = int(r.get("pending") or 0)
-        if pending:
-            c4.html(chip(f"{pending} 项", "warn"))
-        else:
-            c4.html(chip("已完成", "ok"))
-        c5.write(relative_day(r.get("last_visit")))
-        # 经理只能看数量，管理人员才进逐条审阅
-        can_read = session.can_read_visit_content()
-        if c6.button(
-            "看数量 →" if not can_read else "看拜访 →",
-            key=f"team_rev_{r['id']}",
-            use_container_width=True,
-        ):
-            st.session_state["review_rep"] = r["id"]
-            st.session_state["_page"] = "review" if can_read else "counts"
-            st.rerun()
-        _html("<hr style='margin:4px 0;border:none;border-top:1px solid #f1f4f5'>")
+    with st.container(key="team_rows"):
+        for r in reps:
+            c1, c2, c3, c4, c5, c6 = st.columns(ratios)
+            c1.markdown(
+                f"**{esc(r['display_name'])}**<br>"
+                f"<span class='vc-muted'>{esc(r.get('team') or '未设团队')}</span>",
+                unsafe_allow_html=True,
+            )
+            c2.write(r.get("customers", 0))
+            c3.write(f"{r.get('visits_recent', 0)} 次")
+            pending = int(r.get("pending") or 0)
+            if pending:
+                c4.html(chip(f"{pending} 项", "warn"))
+            else:
+                c4.html(chip("已完成", "ok"))
+            c5.write(relative_day(r.get("last_visit")))
+            # 经理只能看数量，管理人员才进逐条审阅
+            can_read = session.can_read_visit_content()
+            if c6.button(
+                "看数量 →" if not can_read else "看拜访 →",
+                key=f"team_rev_{r['id']}",
+                use_container_width=True,
+            ):
+                st.session_state["review_rep"] = r["id"]
+                st.session_state["_page"] = "review" if can_read else "counts"
+                st.rerun()
+            _html("<hr style='margin:4px 0;border:none;border-top:1px solid #f1f4f5'>")
 
 
 def _followups(scope) -> None:
@@ -98,14 +102,17 @@ def _followups(scope) -> None:
         return
 
     rows.sort(key=lambda x: (x[0], x[3].get("due") or ""))
+    # 地区经理不看沟通内容：待办原文属于拜访内容，经理只看到「有一项待跟进」与客户信息。
+    can_read = session.can_read_visit_content()
     for _, label, tone, it in rows[:12]:
         who = it["customer_name"]
         hosp = it.get("hospital") or ""
+        task = esc(it["task"]) if can_read else "一项待跟进事项"
         _html(f"""
             <div class="vc-row" style="border:1px solid #eef2f3;margin-bottom:4px">
               {chip(label, tone)}
               <div style="flex:1;min-width:0">
-                <div style="font-size:.86rem;color:#1c2a32">{esc(it['task'])}</div>
+                <div style="font-size:.86rem;color:#1c2a32">{task}</div>
                 <div class="vc-muted">{esc(who)}{' · ' + esc(hosp) if hosp else ''}</div>
               </div>
             </div>
@@ -258,7 +265,6 @@ def page_visit_counts() -> None:
     order = [r["id"] for r in reps if r["id"] in rep_name]
     order += [rid for rid in rep_name if rid not in set(order)]
 
-    section("每天拜访次数", "行是日期、列是代表；0 表示当天没有记录")
     today_iso = date.today().isoformat()
     dates = [(date.today() - timedelta(days=i)).isoformat() for i in range(days)]
     # 录入成未来日期的记录也列出来，避免「汇总里有、矩阵里没有」
@@ -274,25 +280,44 @@ def page_visit_counts() -> None:
             total += n
         item["合计"] = total
         table.append(item)
-    st.dataframe(table, width="stretch", hide_index=True)
+    # 宽表在手机上无法阅读：桌面端保留矩阵，手机端换成按代表汇总卡片
+    with st.container(key="counts_daily"):
+        section("每天拜访次数", "行是日期、列是代表；0 表示当天没有记录")
+        st.dataframe(table, width="stretch", hide_index=True)
 
-    section(f"近 {days} 天按代表汇总", "日均按自然日算，覆盖客户去重")
     summary = db.visit_rep_summary(scope, days=days, rep_id=rep_id)
-    st.dataframe(
-        [
-            {
-                "代表": s["rep_name"],
-                "拜访次数": s["visits"],
-                "日均": round(s["visits"] / days, 1),
-                "覆盖客户": s["customers"],
-                "有拜访天数": s["active_days"],
-                "最近拜访": relative_day(s["last_visit"]),
-            }
-            for s in summary
-        ],
-        width="stretch",
-        hide_index=True,
-    )
+    with st.container(key="counts_by_rep"):
+        section(f"近 {days} 天按代表汇总", "日均按自然日算，覆盖客户去重")
+        st.dataframe(
+            [
+                {
+                    "代表": s["rep_name"],
+                    "拜访次数": s["visits"],
+                    "日均": round(s["visits"] / days, 1),
+                    "覆盖客户": s["customers"],
+                    "有拜访天数": s["active_days"],
+                    "最近拜访": relative_day(s["last_visit"]),
+                }
+                for s in summary
+            ],
+            width="stretch",
+            hide_index=True,
+        )
+
+    with st.container(key="counts_cards"):
+        section(f"近 {days} 天按代表汇总", "每位代表的拜访次数与客户覆盖")
+        for s in summary:
+            _html(f"""
+                <div class="vc-kpi" style="margin-bottom:.5rem">
+                  <div class="k">{esc(s['rep_name'])}</div>
+                  <div class="v">{s['visits']}<small>次</small></div>
+                  <div class="h">
+                    日均 {s['visits'] / days:.1f} 次 · 覆盖 {s['customers']} 位客户 ·
+                    有拜访 {s['active_days']} 天 · 最近 {esc(relative_day(s['last_visit']))}
+                  </div>
+                </div>
+                """)
+        st.caption("手机端展示按代表汇总；按日矩阵请在电脑端查看。")
 
     st.caption(
         "本页只统计次数与客户覆盖。代表的沟通要点、待办原文、原始记录与纪要不在此展示，"

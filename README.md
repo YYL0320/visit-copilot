@@ -57,10 +57,10 @@
 
 | 指标 | 结果 | 说明 |
 |---|---|---|
-| 检索 Recall@5 | **80.3% → 84.8% → 90.9%** | BM25 → 混合 → 混合+精排；33 条标注集覆盖全部章节，`scripts/eval_retrieval.py` |
+| 检索 Recall@5 | **80.3% → 84.8% → 90.9%** | BM25 → 混合 → 混合+精排；33 条标注集覆盖全部章节，`visit-copilot/scripts/eval_retrieval.py` |
 | 口语化改写 Recall@5 | **76.9% → 84.6% → 100%** | 语义向量 + 精排带来的增益 |
-| 答案可溯源率 | **96.7%（29/30）** | 30 题固定问答集，答案须出现已入库文档名；`scripts/eval_traceability.py` |
-| 原始记录保真度 | **100%（2/2）** | 上传内容 vs「显示原始记录」逐字比对；`scripts/eval_fidelity.py` |
+| 答案可溯源率 | **96.7%（29/30）** | 30 题固定问答集，答案须出现已入库文档名；`visit-copilot/scripts/eval_traceability.py` |
+| 原始记录保真度 | **100%（2/2）** | 上传内容 vs「显示原始记录」逐字比对；`visit-copilot/scripts/eval_fidelity.py` |
 | 问答时延 | **P95 2.1s / 平均 1.24s** | 审计日志 n=79；`src/llm.py` 的 `start_ts` + `latency_ms` |
 | 周省时（演示数据） | **9.3 小时** | 2026-11-16 当周：9 份简报 × 45min + 9 份纪要 × 17min，基准来自 PRD 假设 |
 | 简报/纪要采纳率 | 已埋点，演示数据 0% | `edited` 字段在用户「保存修改」时置位，演示数据未被编辑 |
@@ -128,7 +128,8 @@ python scripts/reindex.py                   # 演示资料入库
 python -m streamlit run app.py              # http://localhost:8501
 ```
 
-演示账号：`admin` / `manager` / `rep`，密码均为 `123456`。
+演示账号：`admin`（管理人员）、`manager`（地区经理）、`rep` / `rep2` / `rep3`（医药代表），
+密码均为 `123456`。首次启动空库时自动写入，详见 [`visit-copilot/README.md`](visit-copilot/README.md#登录与账号)。
 Windows 也可直接双击 `visit-copilot/start.bat`。
 
 ## 技术文章

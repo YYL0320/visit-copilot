@@ -300,6 +300,187 @@ div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {{
   background: #e9f2f0; color: {ACCENT};
 }}
 .vc-badge.vec {{ background: #eceefa; color: #5b6ba8; }}
+
+/* ============ 移动端（≤768px） ============
+   只在窄屏生效，宽屏规则一条不改，桌面端视觉保持原样。
+   页面结构由同一套 HTML 呈现，靠下面的网格/堆叠规则重排。 */
+.st-key-counts_cards {{
+  display: none;
+}}
+
+@media (max-width: 768px) {{
+  /* 留白与字号：顶部要给 Streamlit 固定头部让出高度，否则首屏内容会被盖住 */
+  .block-container {{
+    max-width: 100%;
+    padding: 3.4rem 0.85rem 2.5rem !important;
+  }}
+  .stMarkdown h1, [data-testid="stHeading"] h1 {{ font-size: 1.45rem; }}
+  .stMarkdown h2, [data-testid="stHeading"] h2 {{ font-size: 1.22rem; }}
+  .stMarkdown h3, [data-testid="stHeading"] h3 {{ font-size: 1.08rem; }}
+
+  /* 触控目标与输入框字号 */
+  .stButton > button, .stDownloadButton > button, .stFormSubmitButton > button {{
+    min-height: 2.6rem;
+    font-size: 0.95rem;
+  }}
+  .stTextInput input, .stTextArea textarea, .stNumberInput input {{
+    font-size: 1rem;
+  }}
+  div[data-testid="stMetric"] {{ padding: 0.7rem 0.8rem; }}
+  div[data-testid="stMetricValue"] {{ font-size: 1.35rem; }}
+  div[data-testid="stMetricLabel"] {{ font-size: 0.76rem; }}
+  .stTabs [data-baseweb="tab"] {{ padding: 0.5rem 0.65rem; font-size: 0.85rem; }}
+  /* 手机上不需要部署入口，避免看起来像开发环境 */
+  [data-testid="stAppDeployButton"] {{ display: none !important; }}
+
+  /* 列：默认整行堆叠 */
+  div.stHorizontalBlock {{
+    flex-wrap: wrap !important;
+    gap: 0.5rem !important;
+    row-gap: 0.5rem !important;
+  }}
+  div.stColumn {{
+    min-width: 100% !important;
+    width: 100% !important;
+    flex: 1 1 100% !important;
+  }}
+
+  /* 指标卡与步骤卡保持两列，避免一屏只有一张卡 */
+  div.stHorizontalBlock:has([data-testid="stMetric"], .stMetric) > div.stColumn,
+  div.stHorizontalBlock:has(.vc-kpi) > div.stColumn,
+  div.stHorizontalBlock:has(.vc-step) > div.stColumn {{
+    min-width: calc(50% - 0.25rem) !important;
+    width: calc(50% - 0.25rem) !important;
+    flex: 1 1 calc(50% - 0.25rem) !important;
+  }}
+  .vc-kpi .v {{ font-size: 1.35rem; }}
+  .vc-chart {{ height: 76px; }}
+  .vc-sec {{ margin: 1.1rem 0 0.45rem; }}
+  .vc-docrow {{ flex-wrap: wrap; }}
+  .vc-cat {{ flex-wrap: wrap; }}
+
+  /* 对话页：会话列表压到上方，限高滚动 */
+  .st-key-chat_list {{
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 0 0 0.5rem;
+    margin-bottom: 0.6rem;
+    max-height: 34vh;
+    overflow-y: auto;
+  }}
+
+  /* 客户列表：一行变一张卡（结构见 customers.py 的 _customer_list） */
+  .st-key-cust_head {{ display: none; }}
+  .st-key-cust_list_mine hr,
+  .st-key-cust_list_owner hr {{ display: none; }}
+  .st-key-cust_list_mine div.stHorizontalBlock,
+  .st-key-cust_list_owner div.stHorizontalBlock {{
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.3rem 0.7rem;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 0.75rem 0.85rem;
+    margin-bottom: 0.5rem;
+    box-shadow: 0 1px 2px rgba(28,42,50,.04);
+  }}
+  .st-key-cust_list_mine div.stColumn,
+  .st-key-cust_list_owner div.stColumn {{
+    min-width: 0 !important;
+    width: auto !important;
+    flex: none !important;
+    font-size: 0.86rem;
+  }}
+  .st-key-cust_list_mine div.stColumn::before,
+  .st-key-cust_list_owner div.stColumn::before {{
+    display: block;
+    font-size: 0.7rem;
+    color: var(--ink-3);
+    line-height: 1.4;
+  }}
+  .st-key-cust_list_mine div.stColumn:nth-child(1),
+  .st-key-cust_list_owner div.stColumn:nth-child(1) {{
+    grid-column: 1 / -1;
+    font-size: 1rem;
+  }}
+  .st-key-cust_list_mine div.stColumn:nth-child(1)::before,
+  .st-key-cust_list_owner div.stColumn:nth-child(1)::before {{
+    content: none;
+  }}
+  .st-key-cust_list_mine div.stColumn:nth-child(2)::before {{ content: "医院"; }}
+  .st-key-cust_list_mine div.stColumn:nth-child(3)::before {{ content: "科室"; }}
+  .st-key-cust_list_mine div.stColumn:nth-child(4)::before {{ content: "最近拜访"; }}
+  .st-key-cust_list_mine div.stColumn:nth-child(5)::before {{ content: "待办"; }}
+  .st-key-cust_list_mine div.stColumn:nth-child(6)::before {{ content: "记录"; }}
+  .st-key-cust_list_owner div.stColumn:nth-child(2)::before {{ content: "医院"; }}
+  .st-key-cust_list_owner div.stColumn:nth-child(3)::before {{ content: "科室"; }}
+  .st-key-cust_list_owner div.stColumn:nth-child(4)::before {{ content: "代表"; }}
+  .st-key-cust_list_owner div.stColumn:nth-child(5)::before {{ content: "最近拜访"; }}
+  .st-key-cust_list_owner div.stColumn:nth-child(6)::before {{ content: "待办"; }}
+  .st-key-cust_list_owner div.stColumn:nth-child(7)::before {{ content: "记录"; }}
+  .st-key-cust_list_mine div.stColumn:nth-child(7),
+  .st-key-cust_list_owner div.stColumn:nth-child(8) {{
+    grid-column: 1 / -1;
+    margin-top: 0.15rem;
+  }}
+  .st-key-cust_list_mine div.stColumn:nth-child(7)::before,
+  .st-key-cust_list_owner div.stColumn:nth-child(8)::before {{
+    content: none;
+  }}
+  .st-key-cust_list_mine div.stColumn:nth-child(7) button,
+  .st-key-cust_list_owner div.stColumn:nth-child(8) button {{
+    width: 100%;
+  }}
+
+  /* 团队看板：成员一行变一张卡（结构见 team.py 的 _member_rows） */
+  .st-key-team_head {{ display: none; }}
+  .st-key-team_rows hr {{ display: none; }}
+  .st-key-team_rows div.stHorizontalBlock {{
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.3rem 0.7rem;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 0.75rem 0.85rem;
+    margin-bottom: 0.5rem;
+    box-shadow: 0 1px 2px rgba(28,42,50,.04);
+  }}
+  .st-key-team_rows div.stColumn {{
+    min-width: 0 !important;
+    width: auto !important;
+    flex: none !important;
+    font-size: 0.86rem;
+  }}
+  .st-key-team_rows div.stColumn::before {{
+    display: block;
+    font-size: 0.7rem;
+    color: var(--ink-3);
+    line-height: 1.4;
+  }}
+  .st-key-team_rows div.stColumn:nth-child(1) {{
+    grid-column: 1 / -1;
+    font-size: 1rem;
+  }}
+  .st-key-team_rows div.stColumn:nth-child(1)::before {{ content: none; }}
+  .st-key-team_rows div.stColumn:nth-child(2)::before {{ content: "客户"; }}
+  .st-key-team_rows div.stColumn:nth-child(3)::before {{ content: "近 30 天拜访"; }}
+  .st-key-team_rows div.stColumn:nth-child(4)::before {{ content: "待办"; }}
+  .st-key-team_rows div.stColumn:nth-child(5)::before {{ content: "最近拜访"; }}
+  .st-key-team_rows div.stColumn:nth-child(6) {{
+    grid-column: 1 / -1;
+    margin-top: 0.15rem;
+  }}
+  .st-key-team_rows div.stColumn:nth-child(6)::before {{ content: none; }}
+  .st-key-team_rows div.stColumn:nth-child(6) button {{
+    width: 100%;
+  }}
+
+  /* 拜访数量：宽表在手机上换成按代表卡片 */
+  .st-key-counts_daily, .st-key-counts_by_rep {{ display: none; }}
+  .st-key-counts_cards {{ display: block; }}
+}}
 </style>
 """
 

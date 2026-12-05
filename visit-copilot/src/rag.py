@@ -239,9 +239,12 @@ def _vec_rank_store(
     if not missing:
         return ranked
     _ensure_vecs(chunks, missing)
+    # 只保留真正有相似度的块：缺向量或零向量的块余弦为 0，
+    # 放进 RRF 会白拿排名加分，把真正命中的结果挤掉。
     extra = [
         (missing[i], s)
         for i, s in _vector_search(qv, [chunks[i] for i in missing], _VEC_TOP)
+        if s > 0
     ]
     return sorted(ranked + extra, key=lambda x: x[1], reverse=True)[:_VEC_TOP]
 

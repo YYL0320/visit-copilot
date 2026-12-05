@@ -46,7 +46,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: 生成演示客户与拜访
-        run: python scripts/seed_demo.py
+        run: python scripts/seed_demo.py --yes
 
       - name: 导入演示资料
         run: |
@@ -59,7 +59,10 @@ jobs:
           PY
 
       - name: 检索评测（Recall@5 / MRR@10 / nDCG@5）
+        shell: bash
         run: |
+          # tee 会吞掉 python 的退出码；pipefail 保证评测不达标时构建失败
+          set -o pipefail
           python scripts/eval_retrieval.py --no-rerank --min-ndcg 0.45 --json | tee eval-retrieval.json
 
       - name: 生成质量评测（LLM-as-judge）

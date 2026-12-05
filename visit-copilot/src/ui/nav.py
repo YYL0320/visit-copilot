@@ -15,17 +15,16 @@ from src.ui.core import _html
 # 三个服务对象各自的菜单（顺序即侧边栏顺序，第一项是登录后的落地页）
 PAGES: dict[str, list[tuple[str, str]]] = {
     "rep": [
-        ("home", "▦  我的工作台"),
         ("chat", "✦  智能问答"),
         ("customers", "◉  我的客户"),
         ("mydata", "▨  我的数据"),
         ("minutes", "✎  拜访复盘"),
     ],
     "manager": [
+        ("chat", "✦  智能问答"),
         ("team", "◈  团队看板"),
         ("counts", "▦  拜访数量"),
         ("customers", "◉  客户档案"),
-        ("chat", "✦  智能问答"),
     ],
     "admin": [
         ("overview", "▣  经营总览"),

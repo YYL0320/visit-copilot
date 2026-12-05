@@ -178,17 +178,6 @@ def delete_doc(doc_name: str) -> int:
     return _delete_where({"doc_name": {"$eq": doc_name}})
 
 
-def delete_ids(ids: list[int]) -> int:
-    if not ids or not available():
-        return 0
-    try:
-        _collection(collection_name()).delete(ids=[str(i) for i in ids])
-        return len(ids)
-    except Exception as e:
-        logger.warning("Chroma 按 id 删除失败: %s", e)
-        return 0
-
-
 def delete_customer(customer_id: int) -> int:
     """删除某客户自己的全部分块（公共分块不动）。"""
     if not available():

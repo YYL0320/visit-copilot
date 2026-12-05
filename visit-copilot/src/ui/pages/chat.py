@@ -71,6 +71,7 @@ def _chat_session_list(sid: int | None, user_id: int | None) -> None:
     if st.button("＋ 新对话", key="chat_new", type="primary", use_container_width=True):
         st.session_state["_chat_sid"] = None
         st.session_state.pop("_chat_pending_del", None)
+        st.session_state["chat_history_open"] = False
         st.rerun()
 
     # 删除确认：先记下待删 id，再让用户点第二次，避免误触丢历史
@@ -110,6 +111,7 @@ def _chat_session_list(sid: int | None, user_id: int | None) -> None:
         ):
             st.session_state["_chat_sid"] = s["id"]
             st.session_state.pop("_chat_pending_del", None)
+            st.session_state["chat_history_open"] = False
             st.rerun()
         if _cd.button("✕", key=f"chat_del_{s['id']}", use_container_width=True, help="删除这个对话"):
             st.session_state["_chat_pending_del"] = s["id"]
@@ -183,6 +185,38 @@ def _chat_turn(sid: int | None, prompt: str, user_id: int | None) -> None:
     st.rerun()
 
 
+def _chat_main(sid: int | None, uid: int | None) -> None:
+    """对话主体：历史消息 + 输入框。"""
+    messages = db.list_chat_messages(sid) if sid else []
+    picked = None
+    if messages:
+        for m in messages:
+            if m["role"] == "user":
+                with st.chat_message("user"):
+                    st.markdown(m["content"])
+            else:
+                with st.chat_message("assistant"):
+                    st.markdown(m["content"])
+                    if m.get("trace"):
+                        try:
+                            _t = json.loads(m["trace"])
+                        except (ValueError, TypeError):
+                            _t = []
+                        _render_trace(_t)
+    else:
+        picked = _chat_empty_state()
+
+    # 放在列内 → Streamlit 渲染为 inline（贴在对话下方），不会跑到整页底部
+    prompt = st.chat_input(
+        "问点什么，例如：张医生最近一次拜访聊了什么",
+        key="chat_input",
+    )
+    if not prompt and picked:
+        prompt = picked
+    if prompt:
+        _chat_turn(sid, prompt, uid)
+
+
 def page_chat():
     user = session.current_user() or {}
     uid = user.get("id")
@@ -204,38 +238,21 @@ def page_chat():
             st.session_state.pop("_chat_sid", None)
             sid = None
 
-    col_list, col_chat = st.columns([1, 2.6], gap="large")
+    # 历史对话默认收起，只留一个入口按钮，避免长期占掉对话宽度
+    show_history = st.session_state.get("chat_history_open", False)
+    if st.button(
+        "🕘  收起历史对话" if show_history else "🕘  查看历史对话",
+        key="chat_toggle_history",
+    ):
+        st.session_state["chat_history_open"] = not show_history
+        st.rerun()
 
-    with col_list:
-        with st.container(key="chat_list"):
-            _chat_session_list(sid, uid)
-
-    with col_chat:
-        messages = db.list_chat_messages(sid) if sid else []
-        picked = None
-        if messages:
-            for m in messages:
-                if m["role"] == "user":
-                    with st.chat_message("user"):
-                        st.markdown(m["content"])
-                else:
-                    with st.chat_message("assistant"):
-                        st.markdown(m["content"])
-                        if m.get("trace"):
-                            try:
-                                _t = json.loads(m["trace"])
-                            except (ValueError, TypeError):
-                                _t = []
-                            _render_trace(_t)
-        else:
-            picked = _chat_empty_state()
-
-        # 放在列内 → Streamlit 渲染为 inline（贴在对话下方），不会跑到整页底部
-        prompt = st.chat_input(
-            "问点什么，例如：张医生最近一次拜访聊了什么",
-            key="chat_input",
-        )
-        if not prompt and picked:
-            prompt = picked
-        if prompt:
-            _chat_turn(sid, prompt, uid)
+    if show_history:
+        col_list, col_chat = st.columns([1, 2.6], gap="large")
+        with col_list:
+            with st.container(key="chat_list"):
+                _chat_session_list(sid, uid)
+        with col_chat:
+            _chat_main(sid, uid)
+    else:
+        _chat_main(sid, uid)

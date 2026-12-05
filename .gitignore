@@ -8,6 +8,11 @@ graphify-out/
 # 密钥（Streamlit Cloud secrets / 本地覆盖）
 .streamlit/secrets.toml
 .env
+.gbrain-owner.json
+
+# SQLite 运行时文件
+*.db-wal
+*.db-shm
 
 # Python
 __pycache__/

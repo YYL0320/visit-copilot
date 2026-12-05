@@ -12,6 +12,7 @@ from src.ui import session
 from src.ui.blocks.brief import _brief_section
 from src.ui.blocks.visit import _visit_history
 from src.ui.core import _html, _flash, _show_flash
+from src.ui.pages.home import page_home
 
 def _rep_options() -> dict[str, int]:
     """在职医药代表：显示名 → 用户 id（用于「归属代表」下拉）。"""
@@ -186,10 +187,10 @@ def _form_import_customers():
     if st.button("确认导入", type="primary"):
         created, updated = db.import_customers(rows, owner_id=owner_id)
         # 画像分块跟着档案重建（只重建这批客户，不碰库里其他人）
-        by_name = {c["name"]: c["id"] for c in db.list_customers()}
+        by_key = {(c["name"], c["owner_id"]): c["id"] for c in db.list_customers()}
         failed = 0
         for r in rows:
-            cid = by_name.get((r.get("name") or "").strip())
+            cid = by_key.get(((r.get("name") or "").strip(), owner_id))
             if not cid:
                 continue
             try:
@@ -322,43 +323,49 @@ def _customer_list(customers: list[dict], show_owner: bool = False):
     if show_owner:
         ratios = [1.6, 1.9, 1.2, 1.2, 1.3, 1.5, 0.8, 1.0]
         heads = ["姓名", "医院", "科室", "代表", "最近拜访", "待办", "记录", ""]
+        list_key = "cust_list_owner"
     else:
         ratios = [2, 2.2, 1.4, 1.5, 1.7, 0.9, 1.2]
         heads = ["姓名", "医院", "科室", "最近拜访", "待办", "记录", ""]
+        list_key = "cust_list_mine"
 
-    head = st.columns(ratios)
-    for col, text in zip(head, heads):
-        _html(f"<span style='color:rgba(128,128,128,.95);font-size:.82rem'>{text}</span>", col)
-    _html("<hr style='margin:2px 0 10px 0;border:none;border-top:1px solid rgba(128,128,128,.25)'>")
+    # 表头与行各放进一个带 key 的容器：手机端由主题 CSS 隐藏表头、
+    # 把每行重排成一张卡片，这里只输出同一套结构，桌面端不受影响。
+    with st.container(key="cust_head"):
+        head = st.columns(ratios)
+        for col, text in zip(head, heads):
+            _html(f"<span style='color:rgba(128,128,128,.95);font-size:.82rem'>{text}</span>", col)
+        _html("<hr style='margin:2px 0 10px 0;border:none;border-top:1px solid rgba(128,128,128,.25)'>")
 
-    for c in customers:
-        cols = st.columns(ratios)
-        cols[0].markdown(f"**{c['name']}**")
-        cols[1].write(c.get("hospital") or "—")
-        cols[2].write(c.get("department") or "—")
-        i = 3
-        if show_owner:
-            cols[i].write(c.get("owner_name") or "未分配")
-            i += 1
+    with st.container(key=list_key):
+        for c in customers:
+            cols = st.columns(ratios)
+            cols[0].markdown(f"**{c['name']}**")
+            cols[1].write(c.get("hospital") or "—")
+            cols[2].write(c.get("department") or "—")
+            i = 3
+            if show_owner:
+                cols[i].write(c.get("owner_name") or "未分配")
+                i += 1
 
-        cols[i].write(c.get("last_visit") or "—")
-        pending = c.get("pending_todos", 0)
-        if pending:
-            cols[i + 1].markdown(f"**{pending}** 项未完成")
-        elif c.get("visit_count", 0):
-            _html(
-                "<span style='color:rgba(128,128,128,.9);font-size:.9rem'>全部完成</span>",
-                cols[i + 1],
-            )
-        else:
-            cols[i + 1].write("—")
+            cols[i].write(c.get("last_visit") or "—")
+            pending = c.get("pending_todos", 0)
+            if pending:
+                cols[i + 1].markdown(f"**{pending}** 项未完成")
+            elif c.get("visit_count", 0):
+                _html(
+                    "<span style='color:rgba(128,128,128,.9);font-size:.9rem'>全部完成</span>",
+                    cols[i + 1],
+                )
+            else:
+                cols[i + 1].write("—")
 
-        cols[i + 2].write(f"{c.get('visit_count', 0)}")
-        if cols[i + 3].button("打开 →", key=f"open_{c['id']}"):
-            st.session_state["cust_open"] = c["id"]
-            st.session_state.pop("view_mode", None)
-            st.rerun()
-        _html("<hr style='margin:6px 0;border:none;border-top:1px solid rgba(128,128,128,.15)'>")
+            cols[i + 2].write(f"{c.get('visit_count', 0)}")
+            if cols[i + 3].button("打开 →", key=f"open_{c['id']}"):
+                st.session_state["cust_open"] = c["id"]
+                st.session_state.pop("view_mode", None)
+                st.rerun()
+            _html("<hr style='margin:6px 0;border:none;border-top:1px solid rgba(128,128,128,.15)'>")
 
 
 def page_customers():
@@ -420,4 +427,7 @@ def page_customers():
     elif sel_tab == "批量导入":
         _form_import_customers()
     else:
+        # 工作台内容并入客户列表页顶部：先看整体情况和待办，再往下进客户档案
+        page_home()
+        st.divider()
         _customer_list(customers, show_owner=session.role() != "rep")

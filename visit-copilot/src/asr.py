@@ -331,12 +331,11 @@ _REGISTRY_LOCK = threading.Lock()
 
 def get_live(sid: str) -> LiveSession:
     """取（或创建）某个浏览器会话的实时转写会话。"""
-    now = time.time()
     with _REGISTRY_LOCK:
         # 顺手回收长时间没人用的会话，避免页面关掉后线程一直留着
         stale = [
             k for k, v in _REGISTRY.items()
-            if k != sid and now - v.idle_seconds() > _SESSION_TTL
+            if k != sid and v.idle_seconds() > _SESSION_TTL
         ]
         for key in stale:
             del _REGISTRY[key]
@@ -348,7 +347,4 @@ def get_live(sid: str) -> LiveSession:
         return sess
 
 
-def drop_live(sid: str) -> None:
-    """显式丢弃一个会话（登出 / 清空时用）。"""
-    with _REGISTRY_LOCK:
-        _REGISTRY.pop(sid, None)
+

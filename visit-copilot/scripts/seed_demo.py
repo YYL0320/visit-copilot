@@ -5,10 +5,16 @@
 - 写入 3 个演示客户与若干拜访纪要
 - 验证模型调用（离线降级或真实 API）
 
-用法：python scripts/seed_demo.py
+用法：
+    python scripts/seed_demo.py            # 交互确认后执行
+    python scripts/seed_demo.py --yes      # 非交互执行（CI / 脚本）
+    python scripts/seed_demo.py --dry-run  # 只打印目标库与将清空的内容
+
+注意：执行会清空业务数据（客户/拜访/点评/简报/客户分块/问答会话），保留公共知识库。
 """
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -17,12 +23,35 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src import db
 from src.auth import ensure_default_users
+from src.config import get_settings
 from src.demo_data import DEMO_CUSTOMERS, DEMO_VISITS
 from src.llm import chat
 
 
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="写入 VisitCopilot 演示数据（会清空业务数据）")
+    parser.add_argument("--yes", "-y", action="store_true", help="跳过交互确认")
+    parser.add_argument("--dry-run", action="store_true", help="只显示目标库与影响范围，不落库")
+    return parser.parse_args()
+
+
 def main() -> None:
-    print("=== 1. 初始化数据库（重置） ===")
+    args = _parse_args()
+    db_path = get_settings().db_path
+    print(f"目标数据库: {db_path}")
+    print("将清空: 客户 / 拜访 / 点评 / 简报 / 客户私有分块 / 问答会话（公共知识库保留）")
+    if args.dry_run:
+        print("dry-run：未做任何改动")
+        return
+    if not args.yes:
+        if not sys.stdin.isatty():
+            print("非交互环境请显式加 --yes，已退出。")
+            sys.exit(1)
+        if input("确认继续？输入 yes 回车: ").strip().lower() != "yes":
+            print("已取消")
+            return
+
+    print("\n=== 1. 初始化数据库（重置） ===")
     db.init_db()
     db.reset_db()
     ensure_default_users()

@@ -12,7 +12,7 @@
 | 创建日期 | 2026-11-29 |
 | 最后更新 | 2026-11-29 |
 | 下次审查 | 2026-12-29 |
-| 关联文档 | [决策账本](../decisions/INDEX.md) ｜ [路线图](../roadmap/roadmap.md) ｜ [指标口径](../metrics/tracking-spec.md) ｜ 代码 `visit-copilot/` ｜ 旧版 PRD `visit-copilot/docs/PRD.md` (v1.0) |
+| 关联文档 | [决策账本](../decisions/INDEX.md) ｜ [路线图](../roadmap/roadmap.md) ｜ [指标口径](../metrics/tracking-spec.md) ｜ 代码 `visit-copilot/` ｜ 旧版 PRD [`product/prd/v1.0/PRD.md`](v1.0/PRD.md) (v1.0 归档) |
 
 > 写作规则落地说明：
 > 1. **单一权威源**：模块状态只在第 4 章；指标口径以 `product/metrics/tracking-spec.md` 为准，本文只引用。

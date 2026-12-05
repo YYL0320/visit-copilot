@@ -98,14 +98,14 @@ def _render_todo_reminders(scope=None):
 
     # 渲染顺序：逾期 → 今日 → 即将，每项一个可点击按钮（跳转到该客户档案）
     for group_key in ("overdue", "today", "upcoming"):
-        for it, days_text, (bg, fg) in grouped[group_key]:
+        for idx, (it, days_text, (bg, fg)) in enumerate(grouped[group_key]):
             who = it["customer_name"]
             hosp = it.get("hospital") or ""
             sub = f"{hosp} · {it['task']}" if hosp else it["task"]
             label = f"⏱ {who}　{days_text}"
             if st.button(
                 label,
-                key=f"todo_remind_{it['customer_id']}_{it['visit_id']}_{it['task'][:12]}",
+                key=f"todo_remind_{it['visit_id']}_{idx}",
                 help=f"{sub}\n点击跳转到「{who}」的客户档案",
                 use_container_width=True,
             ):
@@ -209,7 +209,7 @@ def page_home():
     for col, (num, title, desc) in zip(cols, steps):
         _html(
             f"""
-            <div style="background:#fff;border:1px solid #e2e7ea;border-radius:10px;
+            <div class="vc-step" style="background:#fff;border:1px solid #e2e7ea;border-radius:10px;
                         padding:1rem 1.1rem;height:100%;
                         box-shadow:0 1px 2px rgba(28,42,50,.04),0 4px 16px rgba(28,42,50,.06)">
               <div style="width:24px;height:24px;border-radius:50%;background:#e4f0ee;color:#1f6e63;
