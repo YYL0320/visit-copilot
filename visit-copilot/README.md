@@ -25,8 +25,8 @@
 | 口语化改写 Recall@5 | 76.9% → 混合 **84.6%** → 混合+精排 **100%** | 同上（paraphrase 类） |
 | 答案可溯源率 | **96.7%（29/30）** | `python scripts/eval_traceability.py` |
 | 原始记录保真度 | **100%** | `python scripts/eval_fidelity.py` |
-| 问答时延 | P95 2.1s / 平均 1.24s（n=79） | `src/llm.py` 审计日志 + 首页看板 |
-| 周省时（演示数据） | 9.3 小时（2026-11-16 当周） | 首页看板；基准 简报 45min / 纪要 17min |
+| 问答时延 | P95 2.1s / 平均 1.24s（n=79） | `src/llm.py` 审计日志 + 工作台看板 |
+| 周省时（演示数据） | 9.3 小时（2026-11-16 当周） | 工作台看板（客户列表页顶部）；基准 简报 45min / 纪要 17min |
 
 > 一个被更大样本推翻的结论：最初 18 条标注上 `hybrid + rerank`（91.7%）没有超过 `hybrid`（94.4%），
 > 据此把 rerank 默认关闭。标注集扩到 33 条、覆盖全部章节后，精排的作用反而清晰了——
@@ -34,9 +34,9 @@
 > 结论：小样本评测不足以给 rerank 定性。它仍默认关闭（多一次 API 调用、增加时延），
 > 需要时可以显式开启。评测过程见 [`../docs/blog/hybrid-retrieval.md`](../docs/blog/hybrid-retrieval.md)。
 
-| 代表工作台 | 可溯源问答 |
+| 我的客户（顶部工作台） | 可溯源问答 |
 |---|---|
-| ![代表工作台](../docs/images/02-home-rep.png) | ![智能问答](../docs/images/03-chat.png) |
+| ![我的客户](../docs/images/02-home-rep.png) | ![智能问答](../docs/images/03-chat.png) |
 
 ## 产品定位
 

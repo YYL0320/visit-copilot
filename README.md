@@ -40,9 +40,9 @@
 
 ## 界面
 
-| 登录与角色 | 代表工作台 |
+| 登录与角色 | 我的客户（顶部工作台） |
 |---|---|
-| ![登录页](docs/images/01-login.png) | ![代表工作台](docs/images/02-home-rep.png) |
+| ![登录页](docs/images/01-login.png) | ![我的客户](docs/images/02-home-rep.png) |
 
 | 可溯源问答（答案带 `出处：《文档》· 章节`） | 管理视角经营总览 |
 |---|---|
@@ -62,7 +62,7 @@
 | 口语化改写 Recall@5 | **76.9% → 84.6% → 100%** | 语义向量 + 精排带来的增益 |
 | 答案可溯源率 | **96.7%（29/30）** | 30 题固定问答集，答案须出现已入库文档名；`visit-copilot/scripts/eval_traceability.py` |
 | 原始记录保真度 | **100%（2/2）** | 上传内容 vs「显示原始记录」逐字比对；`visit-copilot/scripts/eval_fidelity.py` |
-| 问答时延 | **P95 2.1s / 平均 1.24s** | 审计日志 n=79；`src/llm.py` 的 `start_ts` + `latency_ms` |
+| 问答时延 | **P95 2.1s / 平均 1.24s** | 审计日志 n=79；`visit-copilot/src/llm.py` 的 `start_ts` + `latency_ms` |
 | 周省时（演示数据） | **9.3 小时** | 2026-11-16 当周：9 份简报 × 45min + 9 份纪要 × 17min，基准来自 PRD 假设 |
 | 简报/纪要采纳率 | 已埋点，演示数据 0% | `edited` 字段在用户「保存修改」时置位，演示数据未被编辑 |
 
@@ -116,7 +116,7 @@ flowchart LR
 - 想直接看代码：从 [`visit-copilot/src/service.py`](visit-copilot/src/service.py) 与
   [`visit-copilot/src/rag.py`](visit-copilot/src/rag.py) 开始；
 - 想了解产品思考：从 [`product/decisions/INDEX.md`](product/decisions/INDEX.md) 开始；
-- 想复现指标：见 [`visit-copilot/README.md`](visit-copilot/README.md) 的「评测」一节。
+- 想复现指标：见 [`visit-copilot/README.md`](visit-copilot/README.md) 的「评测接入 CI」与「常用脚本」两节。
 
 ## 快速开始（本地）
 
