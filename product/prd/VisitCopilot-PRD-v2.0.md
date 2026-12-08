@@ -163,10 +163,10 @@
 | M5 | 智能问答（Agent） | ✅ | 7 个只读工具、Function Calling 循环、多轮会话持久化 | [agent.py:43-106](../../visit-copilot/src/agent.py#L43-L106)、[tools.py:211-293](../../visit-copilot/src/tools.py#L211-L293) |
 | M6 | 多角色 + 数据隔离 | ✅ | admin/manager/rep；`owner_id` 隔离；经理不看内容 | [auth.py](../../visit-copilot/src/auth.py)、[scope.py](../../visit-copilot/src/scope.py)、[nav.py:16-38](../../visit-copilot/src/ui/nav.py#L16-L38) |
 | M7 | 实时语音转写 | ✅ | WebRTC 采音 → 停顿即切 → 云端转写；音频不落盘 | [asr.py:1-12](../../visit-copilot/src/asr.py#L1-L12)、D-014 |
-| M8 | 我的数据 / 导出 | ✅ | 文档式浏览 SQLite 与向量库分组，导出 Markdown | [my_data.py](../../visit-copilot/src/ui/pages/my_data.py) |
+| M8 | 我的数据 / 导出 | ✅ | 文档式浏览 SQLite 与向量库分组；代表可导出 Markdown，管理员只列清单（可选代表筛选，不展示正文、不导出） | [my_data.py](../../visit-copilot/src/ui/pages/my_data.py) |
 | M9 | HTTP API（FastAPI） | ⚠️ | 12 个端点、HMAC 令牌、SSE；**Streamlit 前端未使用**，无 HTTPS/限流，`/docs` 默认公开 | [api.py](../../visit-copilot/src/api.py)、[security.py](../../visit-copilot/src/security.py)；缺口 G-04 |
 | M10 | 指标埋点与看板 | ❌ | 无按周/来源计数，无采纳率统计，无成本看板 | [tracking-spec.md:8-14](../metrics/tracking-spec.md#L8-L14)；G-05 |
-| M11 | 自动化测试 | ⚠️ | 仅 `api_smoke.py`（鉴权/隔离/404/403）；无单测、无角色页面回归套件 | `scripts/api_smoke.py`；G-02 |
+| M11 | 自动化测试 | ⚠️ | `api_smoke.py`（鉴权/隔离/404/403）+ `tests/test_core.py`（7 例：客户归属隔离/清库/ASR 会话回收）；仍无角色页面回归套件 | `scripts/api_smoke.py`、`tests/test_core.py`；G-02 |
 | M12 | 评测体系 | ⚠️ | 检索评测进 CI；溯源/保真/质量靠手动跑；无回归基线 | 15 章；G-01 |
 | M13 | 知识库文档删除 | ❌ | 无删除入口与级联清理 | 路线图 P1（[roadmap.md:25](../roadmap/roadmap.md#L25)） |
 
@@ -209,7 +209,7 @@
 |---|---|---|---|---|
 | `rep` 医药代表 | 拜访前简报、拜访后复盘、客户问答、我的数据 | system prompt 视角「代表本人」+ 数据范围 `[uid]` + 可读内容 | 每日多次 | 准备 ≤5min、纪要 ≤3min，记录可复用 |
 | `manager` 地区经理 | 团队看板、拜访数量、客户档案、问答 | 视角「团队」+ 范围 `subordinate_ids(uid)` + **不可读内容** | 每周数次 | 能判断覆盖与执行，不侵犯内容边界 |
-| `admin` 管理人员 | 经营总览、拜访审阅与点评、账号管理、问答、我的数据、数据库 | 视角「全公司」+ 范围 `None`（不限）+ 可读内容 | 每周数次 | 看清资产与产出，能管账号与入库 |
+| `admin` 管理人员 | 经营总览、拜访审阅与点评、账号管理、问答、我的数据（只列清单）、数据库 | 视角「全公司」+ 范围 `None`（不限）+ 可读内容；「我的数据」额外只列文件名不展示正文 | 每周数次 | 看清资产与产出，能管账号与入库 |
 
 证据：[auth.py:24-45](../../visit-copilot/src/auth.py#L24-L45)、[auth.py:102-132](../../visit-copilot/src/auth.py#L102-L132)、[nav.py:16-38](../../visit-copilot/src/ui/nav.py#L16-L38)。
 
@@ -462,7 +462,7 @@ sequenceDiagram
 
 **触发**：「我的数据」页点「导出 Markdown」
 
-**前置**：rep/admin 可进；manager 无此菜单，强设 `_page` 会被弹回落地页
+**前置**：rep 可进并导出；admin 可进但只列清单（可选代表筛选，不展示正文、不导出）；manager 无此菜单，强设 `_page` 会被弹回落地页
 
 ```mermaid
 sequenceDiagram
@@ -472,10 +472,10 @@ sequenceDiagram
     U->>UI: 打开页面（按角色 scope）
     UI->>DB: 客户/拜访/简报/问答/资料
     DB-->>UI: 文档式数据
-    UI-->>U: 分组折叠浏览 + 导出 Markdown
+    UI-->>U: 分组折叠浏览（rep）+ 导出 Markdown（仅 rep）
 ```
 
-**验收断言**：只含 `scope_ids` 范围数据；向量库分组只列文件名不展示分块；导出内容与页面一致。
+**验收断言**：只含 `scope_ids` 范围数据；向量库分组只列文件名不展示分块；代表导出内容与页面一致；管理员视图只列清单、无导出按钮。
 
 ---
 
@@ -581,7 +581,7 @@ HTTP 旁路（可选）：`FastAPI → current_user（Bearer）→ scope → ser
 | 拜访简报 | 客户档案 → 简报区块（单入口） | 选参考记录、检索、生成、留档、编辑、入向量库 | `brief` 行（JSON） | `BriefOut` Pydantic 校验 |
 | 拜访纪要 | 拜访复盘（单入口） | 粘贴/上传/录音、生成、保存、确认入库 | `visit` 行 + 待办 JSON | `MinutesOut` 校验 |
 | 知识问答 | 智能问答 | 7 工具循环、多轮、trace | `chat_message` | prompt 约束 + 评测 |
-| 数据浏览 | 我的数据 | 分组折叠、导出 Markdown | 本地文件 | 人工 |
+| 数据浏览 | 我的数据 | 分组折叠、加入/移出向量库、导出 Markdown（仅代表） | 本地文件 | 人工 |
 
 ### 8.3 工具预算
 
@@ -656,7 +656,7 @@ HTTP 旁路（可选）：`FastAPI → current_user（Bearer）→ scope → ser
 | 代表工作台 | 卡片 + 就地编辑 | rep 本人 | 仅当前版本 |
 | 团队看板 | 聚合表 | manager | — |
 | 拜访审阅 | 折叠卡片 + 点评 | admin | 仅当前版本 |
-| 我的数据 | 文档式 + 导出 | rep/admin | 仅当前版本 |
+| 我的数据 | 文档式 + 导出（rep）；清单（admin） | rep/admin | 仅当前版本 |
 | HTTP API | JSON / SSE | Bearer 令牌 | 仅当前版本 |
 
 ### 完成判据自检
@@ -705,7 +705,7 @@ HTTP 旁路（可选）：`FastAPI → current_user（Bearer）→ scope → ser
 | 6.1 拜访简报 | 简报生成后是否加入向量库 | 轻 | 保持未入库，可随时补加 |
 | 6.2 拜访纪要 | 「确认入库」按钮 | 轻 | 记录可查，但不参与语义检索 |
 | 6.5 资料导入 | 上传即入库（管理员权限即确认） | 轻（权限门） | 无权限者 403 |
-| 6.6 我的数据导出 | 无确认（本地导出） | 无 | — |
+| 6.6 我的数据导出 | 无确认（本地导出，仅代表） | 无 | — |
 | 删除类操作 | 二次确认按钮 | 轻 | 取消即不删 |
 
 ### 10.4 降级与兜底
@@ -1085,7 +1085,7 @@ HTTP 旁路（可选）：`FastAPI → current_user（Bearer）→ scope → ser
 | 1 | 准备与复盘耗时 | 30–60min / 15–20min | `product/discovery/user-personas.md:11-12` |
 | 2 | 角色数据范围 | admin=None / manager=subordinate_ids / rep=[uid] | `visit-copilot/src/auth.py:102-117` |
 | 3 | 内容可见性 | 仅 rep/admin 可读沟通内容 | `visit-copilot/src/auth.py:125-132` |
-| 4 | 菜单与角色 | rep 5 项 / manager 4 项 / admin 6 项 | `visit-copilot/src/ui/nav.py:16-38` |
+| 4 | 菜单与角色 | rep 4 项 / manager 4 项 / admin 6 项 | `visit-copilot/src/ui/nav.py:16-37` |
 | 5 | Agent 迭代上限 | 6 | `visit-copilot/src/config.py:89-90` |
 | 6 | 工具数 | 7，全部只读 | `visit-copilot/src/tools.py:211-293` |
 | 7 | 工具结果上限 | 4000 字 / 30 条 / 待办 50 条 | `visit-copilot/src/tools.py:15-18`、`141-159` |
