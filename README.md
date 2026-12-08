@@ -74,41 +74,39 @@ Recall@5 从 84.8% 提升到 **90.9%**，nDCG@5 相对 BM25 的增益从 +11.5% 
 ## 架构
 
 ```mermaid
-flowchart LR
-    UI[Streamlit UI<br/>管理员 / 经理 / 代表] --> AG[Function Calling Agent]
-    UI --> SVC[业务链路<br/>简报 / 纪要]
-    API[FastAPI 服务<br/>HTTP / SSE] --> AG
-    API --> SVC
-    MCP[MCP Server<br/>stdio 工具] --> TOOLS
+flowchart TB
+    U["用户<br/>医药代表 / 地区经理 / 管理人员"]
+    U --> IN["统一入口<br/>Streamlit 页面 · FastAPI · MCP<br/>同一套业务，按角色控制可见范围"]
 
-    UI -->|录音| ASR[实时转写<br/>ASR API]
-    ASR -->|转写文本| SVC
+    IN --> B1["拜访前<br/>客户档案 + 历史拜访 + 待办<br/>→ 一页拜访简报"]
+    IN --> B2["拜访后<br/>录音自动转写或粘贴文字<br/>→ 结构化纪要，待办写回档案"]
+    IN --> B3["随时提问<br/>查客户 / 拜访 / 待办 + 查知识库<br/>→ 带出处的回答"]
+    IN --> B4["我的数据<br/>上传资料 → 解析分块 → 入库"]
+    IN --> B5["管理视角<br/>经营总览 / 团队拜访数量<br/>只看数量，不看沟通内容"]
 
-    AG -->|调用工具| TOOLS[工具集<br/>客户 / 拜访 / 待办 / 知识检索]
-    TOOLS -->|工具结果回放| AG
-    TOOLS -->|知识检索| RAG[混合检索<br/>BM25 + 向量 + RRF + rerank]
-    RAG -->|命中分块| TOOLS
-    SVC -->|简报检索| RAG
-    RAG -->|命中参考| SVC
-    TOOLS --> DB[(业务数据<br/>SQLite)]
+    B1 --> RAG["混合检索<br/>关键词 + 语义 + 重排"]
+    B3 --> RAG
+    RAG -->|取分块| DB[("SQLite<br/>业务数据与分块<br/>唯一真相源")]
+    RAG -->|向量召回| VS[("Chroma<br/>向量索引<br/>可整库重建")]
+    RAG -->|命中资料| LLM["DeepSeek 大模型<br/>理解问题、生成内容"]
 
-    RAG -->|向量召回| VS[(向量索引<br/>Chroma / 暴力扫描)]
-    RAG -->|取分块| CH[(chunk 表<br/>SQLite)]
+    B1 --> DB
+    B2 --> DB
+    B3 --> DB
+    B4 --> DB
+    B4 --> VS
+    B5 --> DB
 
-    ING[资料解析入库<br/>md / txt / pdf / docx] --> CH
-    ING --> VS
+    B1 --> LLM
+    B2 --> LLM
+    B3 --> LLM
 
-    AG -->|问题 + 工具结果| LLM[LLM API<br/>DeepSeek]
-    SVC -->|prompt + 参考| LLM
-    LLM -->|生成| ANS[交付：可溯源答案<br/>带「文档名 · 章节」]
-    LLM -->|生成| BR[交付：拜访简报<br/>客户画像 / 历史 / 待办]
-    LLM -->|生成| MI[交付：结构化纪要<br/>要点 / 待办 / 下一步]
-    BR --> DB
-    MI --> DB
-    LLM --> AUDIT[(审计日志<br/>jsonl)]
+    LLM --> O1["交付给用户<br/>拜访简报 · 结构化纪要 · 带出处的回答"]
+    B5 --> O2["交付给用户<br/>经营总览 · 团队看板"]
+    B4 --> O3["交付给用户<br/>入库状态 / 文件清单"]
 ```
 
-检索命中后不会停在向量库：知识库分块先作为工具结果回放给 Agent，或作为简报参考进入 prompt，再和客户 / 拜访 / 待办数据一起交给模型生成答案。因此给到用户的是三类产出：**带「文档名 · 章节」出处的问答答案**、**拜访前的一页简报**、**拜访后的结构化纪要（含待办与下一步）**；纪要与待办同时写回客户档案。
+一句话：用户在页面或接口里提出需求，系统先从 SQLite 取客户、拜访、待办等业务数据，需要资料时再用混合检索从知识库找相关分块，一起交给 DeepSeek 生成；最后返回给用户的是 **拜访简报、结构化纪要、带「文档名 · 章节」出处的回答**，以及管理看板和资料入库状态。
 
 关键设计：
 
