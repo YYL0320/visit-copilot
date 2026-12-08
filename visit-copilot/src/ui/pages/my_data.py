@@ -13,7 +13,8 @@
 页面底部还能上传资料、重建全部索引（原「知识库」页的能力）。
 
 边界：
-- 数据范围只走 `session.scope_ids()`：代表=本人，管理人员=全公司。
+- 数据范围只走 `session.scope_ids()`：代表=本人，管理人员=全公司；管理人员还可
+  下拉选择某位代表。管理人员视图始终只列数据清单（文件名与类型），不展示正文。
 - 向量库只列文件名与入库状态，不展示分块（分块是 AI 的内部索引，人不需要读）。
 - 正文只读；要改内容去对应页面。
 """
@@ -442,7 +443,7 @@ def _bundle(groups: list[dict]) -> str:
 
 
 def page_my_data() -> None:
-    """医药代表的「我的数据」：只读文档视图，范围限本人。"""
+    """「我的数据」：只读文档视图。代表=本人；管理人员=全公司，也可按代表看清单。"""
     if not session.is_logged_in():
         st.error("请先登录。")
         return
@@ -453,10 +454,36 @@ def page_my_data() -> None:
 
     page_header(
         "我的数据",
-        "普通库存原件，向量库存检索副本；拜访纪要与简报要手动入库——每类点开才铺内容",
+        "普通库存原件，向量库存检索副本；拜访纪要与简报要手动入库",
         right=today_str(),
     )
     _show_flash()
+
+    # 管理人员可按代表查看：选具体代表只看该代表的数据；管理人员视图始终只列清单
+    selected_rep_id = None
+    selected_rep_name = ""
+    if session.role() == "admin":
+        reps = db.list_users(role="rep", active_only=True)
+        names = ["全部代表"] + [r["display_name"] for r in reps]
+        sel_key = "mydata_rep_sel"
+        if st.session_state.get(sel_key) not in names:
+            st.session_state[sel_key] = names[0]
+        sel = st.selectbox(
+            "代表",
+            names,
+            key=sel_key,
+            help="选择代表后只看该代表的数据；管理人员视图只列文件名与类型，不展示正文。",
+        )
+        if sel != "全部代表":
+            picked = next((r for r in reps if r["display_name"] == sel), None)
+            if picked:
+                selected_rep_id = picked["id"]
+                selected_rep_name = picked["display_name"]
+    if selected_rep_id is not None:
+        owner_ids = [selected_rep_id]
+        uid = selected_rep_id
+    # 管理人员只看清单：选不选代表都不铺正文，避免在「我的数据」里读到代表原文
+    list_only = session.role() == "admin"
 
     customers = db.list_customers_with_stats(owner_ids)
     visits = db.list_all_visits(limit=_MAX_VISITS, owner_ids=owner_ids)
@@ -514,7 +541,10 @@ def page_my_data() -> None:
     vec_visits = len([v for v in visits if v["id"] in indexed_v])
     vec_briefs = len([b for b in briefs if b["id"] in indexed_b])
     vec_total = len([c for c in customers if c["id"] in indexed_p]) + vec_visits + vec_briefs + len(files)
-    scope_label = {"admin": "全公司", "manager": "本团队"}.get(session.role(), "本人")
+    scope_label = (
+        selected_rep_name
+        or {"admin": "全公司", "manager": "本团队"}.get(session.role(), "本人")
+    )
 
     # 扉页：两份库各装了什么，先分清楚再看内容
     _html(
@@ -557,12 +587,16 @@ def page_my_data() -> None:
         "拜访纪要与拜访简报要手动加入向量库（在下面「向量数据库」里点「加入」），"
         "客户画像随档案自动维护。"
     )
-    compact = st.toggle(
-        "展开后只列文件名（收起正文，快速浏览全部条目）",
-        value=False,
-        key="mydata_compact",
-        help="关掉时点开折叠块会铺出每份文件的正文；打开后只显示文件名一行。",
-    )
+    if list_only:
+        compact = True
+        st.caption("管理人员视图：只列文件名与类型，不展示正文。")
+    else:
+        compact = st.toggle(
+            "展开后只列文件名（收起正文，快速浏览全部条目）",
+            value=False,
+            key="mydata_compact",
+            help="关掉时点开折叠块会铺出每份文件的正文；打开后只显示文件名一行。",
+        )
 
     _cat(
         "普通数据库",
@@ -652,6 +686,9 @@ def page_my_data() -> None:
         rebuild_panel()
 
     st.divider()
+    if list_only:
+        st.caption("管理人员视图只列数据清单，不导出正文。")
+        return
     st.download_button(
         "⤓  导出我的数据（Markdown）",
         data=_bundle(
