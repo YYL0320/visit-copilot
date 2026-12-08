@@ -97,21 +97,25 @@ def _render_todo_reminders(scope=None):
         )
 
     # 渲染顺序：逾期 → 今日 → 即将，每项一个可点击按钮（跳转到该客户档案）
+    # 同一次拜访可能挂多条未完成待办，key 里只放 visit_id + 组内序号会重复，
+    # 这里用整页递增序号保证唯一。
+    seq = 0
     for group_key in ("overdue", "today", "upcoming"):
-        for idx, (it, days_text, (bg, fg)) in enumerate(grouped[group_key]):
+        for it, days_text, (bg, fg) in grouped[group_key]:
             who = it["customer_name"]
             hosp = it.get("hospital") or ""
             sub = f"{hosp} · {it['task']}" if hosp else it["task"]
             label = f"⏱ {who}　{days_text}"
             if st.button(
                 label,
-                key=f"todo_remind_{it['visit_id']}_{idx}",
+                key=f"todo_remind_{it['visit_id']}_{group_key}_{seq}",
                 help=f"{sub}\n点击跳转到「{who}」的客户档案",
                 use_container_width=True,
             ):
                 st.session_state["cust_open"] = it["customer_id"]
                 st.session_state["_page"] = "customers"
                 st.rerun()
+            seq += 1
 
     st.caption("点击待办可跳转到对应客户档案。到期日请在「客户档案 → 拜访历史 → 修改」的待办行尾用 @YYYY-MM-DD 填写。")
 
