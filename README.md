@@ -77,20 +77,32 @@ Recall@5 从 84.8% 提升到 **90.9%**，nDCG@5 相对 BM25 的增益从 +11.5% 
 flowchart LR
     UI[Streamlit UI<br/>管理员 / 经理 / 代表] --> AG[Function Calling Agent]
     UI --> SVC[业务链路<br/>简报 / 纪要]
-    AG --> TOOLS[工具集<br/>客户 / 拜访 / 待办 / 知识库]
-    TOOLS --> RAG[混合检索<br/>BM25 + 向量 + RRF + rerank]
-    RAG --> VS[(向量索引<br/>Chroma / 暴力扫描)]
-    RAG --> CH[(chunk 表<br/>SQLite)]
+    API[FastAPI 服务<br/>HTTP / SSE] --> AG
+    API --> SVC
+    MCP[MCP Server<br/>stdio 工具] --> TOOLS
+
+    UI -->|录音| ASR[实时转写<br/>ASR API]
+    ASR -->|转写文本| SVC
+
+    AG --> TOOLS[工具集<br/>客户 / 拜访 / 待办 / 知识检索]
     TOOLS --> DB[(业务数据<br/>SQLite)]
+    TOOLS --> RAG
+    SVC -->|简报检索| RAG
+
+    RAG[混合检索<br/>BM25 + 向量 + RRF + rerank] --> VS[(向量索引<br/>Chroma / 暴力扫描)]
+    RAG --> CH[(chunk 表<br/>SQLite)]
+
+    ING[资料解析入库<br/>md / txt / pdf / docx] --> CH
+    ING --> VS
+
     SVC --> LLM[LLM API<br/>DeepSeek]
     AG --> LLM
-    UI --> ASR[实时转写<br/>ASR API]
     LLM --> AUDIT[(审计日志<br/>jsonl)]
 ```
 
 关键设计：
 
-- **数据范围单一来源**：`auth.scope_for()` → 页面与 Agent 工具共用，避免两处各写一套权限；
+- **入口收敛、权限单源**：Streamlit 页面、FastAPI 接口、MCP 工具共用 `service` / `tools`，数据范围统一由 `auth.scope_for()` 决定，避免多处各写一套权限；
 - **检索可降级**：没有 chromadb 用暴力扫描，没有 bge 用哈希向量，没有 rerank key 自动跳过；
 - **答案可溯源**：分块统一带「文档 · 章节」前缀，引用格式固定，评测脚本可自动判定；
 - **决策可追溯**：15 条产品决策（含被否方案与翻案条件）见 [`product/decisions/INDEX.md`](product/decisions/INDEX.md)。
