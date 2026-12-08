@@ -84,29 +84,31 @@ flowchart LR
     UI -->|录音| ASR[实时转写<br/>ASR API]
     ASR -->|转写文本| SVC
 
-    AG --> TOOLS[工具集<br/>客户 / 拜访 / 待办 / 知识检索]
-    TOOLS --> DB[(业务数据<br/>SQLite)]
-    TOOLS --> RAG
+    AG -->|调用工具| TOOLS[工具集<br/>客户 / 拜访 / 待办 / 知识检索]
+    TOOLS -->|工具结果回放| AG
+    TOOLS -->|知识检索| RAG[混合检索<br/>BM25 + 向量 + RRF + rerank]
+    RAG -->|命中分块| TOOLS
     SVC -->|简报检索| RAG
+    RAG -->|命中参考| SVC
+    TOOLS --> DB[(业务数据<br/>SQLite)]
 
-    RAG[混合检索<br/>BM25 + 向量 + RRF + rerank] --> VS[(向量索引<br/>Chroma / 暴力扫描)]
-    RAG --> CH[(chunk 表<br/>SQLite)]
+    RAG -->|向量召回| VS[(向量索引<br/>Chroma / 暴力扫描)]
+    RAG -->|取分块| CH[(chunk 表<br/>SQLite)]
 
     ING[资料解析入库<br/>md / txt / pdf / docx] --> CH
     ING --> VS
 
-    SVC --> LLM[LLM API<br/>DeepSeek]
-    AG --> LLM
-    LLM --> AUDIT[(审计日志<br/>jsonl)]
-
-    AG -->|问答| ANS[交付：可溯源答案<br/>带「文档名 · 章节」]
-    SVC -->|简报| BR[交付：拜访简报<br/>客户画像 / 历史 / 待办]
-    SVC -->|纪要| MI[交付：结构化纪要<br/>要点 / 待办 / 下一步]
+    AG -->|问题 + 工具结果| LLM[LLM API<br/>DeepSeek]
+    SVC -->|prompt + 参考| LLM
+    LLM -->|生成| ANS[交付：可溯源答案<br/>带「文档名 · 章节」]
+    LLM -->|生成| BR[交付：拜访简报<br/>客户画像 / 历史 / 待办]
+    LLM -->|生成| MI[交付：结构化纪要<br/>要点 / 待办 / 下一步]
     BR --> DB
     MI --> DB
+    LLM --> AUDIT[(审计日志<br/>jsonl)]
 ```
 
-查询与生成的结果会回到 Streamlit 页面或经 HTTP / MCP 返回。给到用户的是三类产出：**带「文档名 · 章节」出处的问答答案**、**拜访前的一页简报**、**拜访后的结构化纪要（含待办与下一步）**；纪要与待办同时写回客户档案。
+检索命中后不会停在向量库：知识库分块先作为工具结果回放给 Agent，或作为简报参考进入 prompt，再和客户 / 拜访 / 待办数据一起交给模型生成答案。因此给到用户的是三类产出：**带「文档名 · 章节」出处的问答答案**、**拜访前的一页简报**、**拜访后的结构化纪要（含待办与下一步）**；纪要与待办同时写回客户档案。
 
 关键设计：
 
