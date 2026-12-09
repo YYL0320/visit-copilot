@@ -182,11 +182,6 @@ div[data-testid="stAlert"] {{
 }}
 
 /* ============ 智能问答（对话页） ============ */
-/* 左侧会话列表与右侧对话区之间的分隔线 */
-.st-key-chat_list {{
-  padding-right: 1rem;
-  border-right: 1px solid {LINE};
-}}
 /* 消息气泡统一成卡片：助手消息默认背景透明，在浅灰页面上会糊在一起 */
 div[data-testid="stChatMessage"] {{
   background: #ffffff;
@@ -304,10 +299,6 @@ div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {{
 /* ============ 移动端（≤768px） ============
    只在窄屏生效，宽屏规则一条不改，桌面端视觉保持原样。
    页面结构由同一套 HTML 呈现，靠下面的网格/堆叠规则重排。 */
-.st-key-counts_cards {{
-  display: none;
-}}
-
 @media (max-width: 768px) {{
   /* 留白与字号：顶部要给 Streamlit 固定头部让出高度，否则首屏内容会被盖住 */
   .block-container {{
@@ -359,10 +350,8 @@ div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {{
   .vc-docrow {{ flex-wrap: wrap; }}
   .vc-cat {{ flex-wrap: wrap; }}
 
-  /* 对话页：会话列表压到上方，限高滚动 */
+  /* 对话页：历史会话列表占满整页，限高滚动 */
   .st-key-chat_list {{
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
     padding: 0 0 0.5rem;
     margin-bottom: 0.6rem;
     max-height: 34vh;
@@ -477,9 +466,41 @@ div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {{
     width: 100%;
   }}
 
-  /* 拜访数量：宽表在手机上换成按代表卡片 */
-  .st-key-counts_daily, .st-key-counts_by_rep {{ display: none; }}
-  .st-key-counts_cards {{ display: block; }}
+  /* 团队看板 → 成员客户视图：日期行变两列卡片 */
+  [class*="st-key-team_dates_"] div.stHorizontalBlock {{
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.25rem 0.6rem;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 0.55rem 0.7rem;
+    margin-bottom: 0.4rem;
+    box-shadow: 0 1px 2px rgba(28,42,50,.04);
+  }}
+  [class*="st-key-team_dates_"] div.stColumn {{
+    min-width: 0 !important;
+    width: auto !important;
+    flex: none !important;
+    font-size: 0.84rem;
+  }}
+  [class*="st-key-team_dates_"] div.stColumn::before {{
+    display: block;
+    font-size: 0.7rem;
+    color: var(--ink-3);
+    line-height: 1.4;
+  }}
+  [class*="st-key-team_dates_"] div.stColumn:nth-child(1)::before {{ content: "日期"; }}
+  [class*="st-key-team_dates_"] div.stColumn:nth-child(2)::before {{ content: "方式"; }}
+  [class*="st-key-team_dates_"] div.stColumn:nth-child(3)::before {{ content: "次数"; }}
+  [class*="st-key-team_dates_"] div.stColumn:nth-child(4) {{
+    grid-column: 1 / -1;
+    margin-top: 0.15rem;
+  }}
+  [class*="st-key-team_dates_"] div.stColumn:nth-child(4)::before {{ content: none; }}
+  [class*="st-key-team_dates_"] div.stColumn:nth-child(4) button {{
+    width: 100%;
+  }}
 }}
 </style>
 """

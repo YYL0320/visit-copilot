@@ -175,7 +175,7 @@ def _search_knowledge(query: str, doc_type: str | None = None) -> str:
 
 
 def _search_customer_notes(name: str, query: str) -> str:
-    """某客户自己的资料语义检索（画像 + 已入库纪要/简报 + 公共资料）。
+    """某客户自己的资料语义检索（画像 + 已入库纪要 + 公共资料）。
 
     私有分块按 customer_id 隔离，只能命中这位客户自己的内容。
     """
@@ -191,7 +191,7 @@ def _search_customer_notes(name: str, query: str) -> str:
                 "客户": customer["name"],
                 "error": "当前账号无权检索该客户的沟通内容",
                 "说明": "经理视图只能查看拜访频次与客户档案；"
-                "沟通纪要仅归属代表本人可见。如需了解执行情况，请用拜访数量视图。",
+                "沟通纪要仅归属代表本人可见。如需了解执行情况，请用团队看板查看统计。",
             }
         )
     hits = rag.search(query, customer_id=customer["id"], top_k=5)
@@ -277,7 +277,7 @@ _TOOLS: list[dict] = [
     {
         "name": "search_customer_notes",
         "description": (
-            "在某位客户自己的资料里做语义检索：客户画像 + 已入库的拜访纪要与简报，"
+            "在某位客户自己的资料里做语义检索：客户画像 + 已入库的拜访纪要，"
             "回答「跟某客户聊过什么」「他关注什么」。未入库的拜访记录搜不到。"
         ),
         "params": {

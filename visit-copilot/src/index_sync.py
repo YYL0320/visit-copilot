@@ -37,7 +37,7 @@ def ensure_write_signature() -> None:
     - 换了 embedding 模型但还没重建索引。
 
     此时新分块会写成另一种向量，与库里旧块的向量混在同一索引里，余弦相似度
-    会变成噪声且不报错。入库、画像/纪要/简报同步都必须先过这一关；
+    会变成噪声且不报错。入库、画像/纪要同步都必须先过这一关；
     `rebuild_index` 本身不调用它——重建正是用来迁移向量空间的。
     """
     stored = stored_signature()
@@ -144,6 +144,12 @@ def delete_document(doc_name: str) -> None:
     db.delete_chunks(doc_name)
 
 
+def unindex_document(doc_name: str) -> None:
+    """只把文档移出向量库：删 Chroma 向量、清空分块 vec，分块保留在普通库。"""
+    vector_store.delete_doc(doc_name)
+    db.clear_chunk_vecs(doc_name)
+
+
 def delete_visit(visit_id: int) -> None:
     """删除某次拜访记录及其检索分块。"""
     delete_document(f"拜访纪要#{visit_id}")
@@ -191,10 +197,6 @@ def profile_doc_name(customer_id: int) -> str:
 
 def visit_doc_name(visit_id: int) -> str:
     return f"拜访纪要#{visit_id}"
-
-
-def brief_doc_name(brief_id: int) -> str:
-    return f"拜访简报#{brief_id}"
 
 
 def has_chunk(doc_name: str) -> bool:
@@ -335,86 +337,6 @@ def sync_visit_notes(visit: dict) -> int:
 def delete_visit_notes(visit_id: int) -> None:
     """把某条拜访记录移出检索（记录本身保留）。"""
     delete_document(visit_doc_name(visit_id))
-
-
-def _brief_texts(brief: dict) -> list[tuple[str, str]]:
-    """拜访简报 → [(page, content)]：一个字段一段，超长的字段再照切。
-
-    简报是给下一次拜访准备的话术，问答里最常被问到的就是
-    「上次给这个客户准备了什么」——所以每个字段都保留字段名，
-    切块后仍读得出出处。逐字段切（而不是整篇拼起来再切）是为了
-    避免出现「场：李医生您好…」这种把「建议开场」拦腰截断的残句。
-    """
-    raw = (brief.get("content") or "").strip()
-    if not raw:
-        return []
-
-    head = "拜访简报：" + (brief.get("customer_name") or "客户")
-    created = str(brief.get("created_at") or "")[:10]
-    if created:
-        head += f"·{created}"
-
-    try:
-        data = json.loads(raw)
-    except (ValueError, TypeError):
-        data = None
-
-    pieces: list[tuple[str, str]] = []
-    if isinstance(data, dict):
-        for key, value in data.items():
-            if str(key).startswith("_"):
-                continue
-            if isinstance(value, list):
-                text = "；".join(str(x).strip() for x in value if str(x).strip())
-            elif isinstance(value, dict):
-                text = "；".join(
-                    f"{k}：{v}" for k, v in value.items() if str(v).strip()
-                )
-            else:
-                text = str(value).strip()
-            if not text:
-                continue
-            chunks = _split(text)
-            for i, piece in enumerate(chunks, 1):
-                page = key if len(chunks) == 1 else f"{key}{i}"
-                body = f"{key}：{piece}"
-                if not pieces:
-                    body = head + "。" + body
-                pieces.append((page, body))
-
-    if pieces:
-        return pieces
-
-    # 不是合法 JSON（手改坏了）：整段照切，至少还能被检索到
-    return [(f"摘要{i}", piece) for i, piece in enumerate(_split(head + "。" + raw), 1)]
-
-
-def sync_brief_notes(brief: dict) -> int:
-    """重建某份拜访简报的分块（删旧写新），返回写入块数。"""
-    ensure_write_signature()
-    bid = int(brief["id"])
-    cid = int(brief["customer_id"])
-    doc = brief_doc_name(bid)
-    delete_document(doc)
-    return len(
-        add_chunks(
-            [
-                {
-                    "doc_name": doc,
-                    "doc_type": "brief",
-                    "content": text,
-                    "page": page,
-                    "customer_id": cid,
-                }
-                for page, text in _brief_texts(brief)
-            ]
-        )
-    )
-
-
-def delete_brief_notes(brief_id: int) -> None:
-    """把某份拜访简报移出检索（简报本身保留）。"""
-    delete_document(brief_doc_name(brief_id))
 
 
 # ---------------- 索引一致性 ----------------

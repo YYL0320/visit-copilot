@@ -11,7 +11,7 @@
 
 三种服务对象：
 - 管理人员 admin    → 经营总览 / 拜访审阅 / 账号管理 / 知识库 / 数据库
-- 地区经理 manager  → 团队看板 / 拜访数量 / 客户档案 / 问答
+- 地区经理 manager  → 团队看板 / 问答
 - 医药代表 rep      → 我的工作台 / 问答 / 我的客户 / 拜访复盘 / 知识库
 
 权限边界：经理只看执行数量（每天拜访几次、覆盖哪些客户），
@@ -21,7 +21,7 @@
 - 所有可改内容都是「就地编辑」：点「修改」后当前展示区原地变成可改的文字，
   不再另开表单。
 - 待办事项每条前面有勾选框，勾上即完成并写回数据库。
-- 简报生成后自动入库，可展开修改或删除；生成前可选参考哪几条拜访记录。
+- 简报生成后只在当前会话临时保留（不落库、不进向量库），可展开修改或删除，关闭应用即清除。
 """
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ from src.ui.pages.login import page_login
 from src.ui.pages.minutes import page_minutes
 from src.ui.pages.my_data import page_my_data
 from src.ui.pages.overview import page_overview
-from src.ui.pages.team import page_review, page_team, page_visit_counts
+from src.ui.pages.team import page_review, page_team
 from src.ui.pages.users import page_users
 
 st.set_page_config(page_title="VisitCopilot · 智能拜访工作台", page_icon="📋", layout="wide")
@@ -72,7 +72,6 @@ def _dispatch(page: str) -> None:
     renderers = {
         "overview": page_overview,
         "team": page_team,
-        "counts": page_visit_counts,
         "review": page_review,
         "users": page_users,
         "chat": page_chat,

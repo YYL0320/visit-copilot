@@ -4,13 +4,16 @@
 所以每一条数据都渲染成一份文档——文件名 + 正文。
 
 页面按「库」分成两块，一眼分得清：
-- 普通数据库（SQLite）：客户档案 / 拜访记录 / 拜访简报 / 问答记录，逐条存储（原件）；
-- 向量数据库（Chroma）：客户画像 / 拜访纪要 / 拜访简报 / 公共资料，切块转向量（检索副本）。
+- 普通数据库（SQLite）：客户档案 / 拜访记录 / 问答记录，逐条存储（原件）；
+- 向量数据库（Chroma）：客户画像 / 拜访纪要 / 公共资料，切块转向量（检索副本）。
 
 两块的关系是本页的重点：普通库里的记录**不会自动进向量库**——
-客户画像随档案自动维护，拜访纪要与拜访简报要在这里手动点「加入」，
+客户画像随档案自动维护，拜访纪要要在这里手动点「加入」，
 所以每行都标了「已入库 / 未入库」，并支持单条或整类加入。
-页面底部还能上传资料、重建全部索引（原「知识库」页的能力）。
+页面底部是独立的导入区：上传资料时可选导入普通数据库或向量数据库。
+
+浏览方式：先选存储库 / 客户 / 类型 / 日期，点「确认查看」后才在下方列出数据，
+每行右侧的「查看」按钮展开正文。
 
 边界：
 - 数据范围只走 `session.scope_ids()`：代表=本人，管理人员=全公司；管理人员还可
@@ -20,7 +23,6 @@
 """
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from functools import partial
 
@@ -28,9 +30,12 @@ import streamlit as st
 
 from src import db, ingest, service, todos
 from src.ui import session
-from src.ui.blocks.import_docs import rebuild_panel, upload_panel
+from src.ui.blocks.import_docs import docs_dir, upload_panel
 from src.ui.blocks.stats import esc, page_header, today_str
 from src.ui.core import _flash, _html, _show_flash
+
+# 存储库：两份库的浏览入口
+_STORES = ("普通数据库（SQLite）", "向量数据库（Chroma）")
 
 # 文档类型 → 人话（知识库文件用）
 _DOC_TYPE = {
@@ -46,9 +51,8 @@ _DOC_TYPE = {
 _PUBLIC_TYPES = set(_DOC_TYPE)
 _DOC_TYPE_KEY = {v: k for k, v in _DOC_TYPE.items()}
 
-# 取多少份进内存（导出文件用全量；页面上每类收在一个折叠块里，展开才铺）
+# 取多少份进内存（导出用全量；页面按筛选结果平铺）
 _MAX_VISITS = 200
-_MAX_BRIEFS = 100
 _MAX_CHATS = 50
 
 
@@ -113,7 +117,7 @@ def _customer_doc(c: dict) -> dict:
     if notes:
         body += "\n\n【备注】\n" + notes
     stat = (
-        f"拜访 {c.get('visit_count', 0)} 次　简报 {c.get('brief_count', 0)} 份　"
+        f"拜访 {c.get('visit_count', 0)} 次　"
         f"未完成待办 {c.get('pending_todos', 0)} 项　最近拜访 {c.get('last_visit') or '—'}"
     )
     body += "\n\n【概况】\n" + stat
@@ -121,6 +125,7 @@ def _customer_doc(c: dict) -> dict:
         "name": _fname(c.get("name"), c.get("hospital")) + ".md",
         "tag": "客户档案",
         "meta": f"更新于 {str(c.get('updated_at') or '')[:10] or '—'}",
+        "date": str(c.get("updated_at") or "")[:10],
         "body": body,
     }
 
@@ -161,46 +166,8 @@ def _visit_doc(v: dict) -> dict:
         "name": _fname(v.get("visit_date"), v.get("customer_name"), "拜访记录") + ".md",
         "tag": "拜访记录",
         "meta": _s(v.get("mode")) or "拜访",
+        "date": str(v.get("visit_date") or "")[:10],
         "body": body,
-    }
-
-
-def _brief_text(content) -> str:
-    """简报正文是 JSON：字段名当小标题，一条一条摊开。"""
-    raw = _s(content)
-    if not raw:
-        return "（空简报）"
-    try:
-        data = json.loads(raw)
-    except (ValueError, TypeError):
-        return _fit(raw, 1600)
-
-    if isinstance(data, list):
-        return "\n".join(f"· {_s(x)}" for x in data if _s(x))
-    if not isinstance(data, dict):
-        return _fit(raw, 1600)
-
-    blocks = []
-    for key, value in data.items():
-        if str(key).startswith("_"):
-            continue
-        if isinstance(value, list):
-            text = "\n".join(f"· {_s(x)}" for x in value if _s(x))
-        elif isinstance(value, dict):
-            text = "\n".join(f"· {_s(k)}：{_s(v)}" for k, v in value.items() if _s(v))
-        else:
-            text = _s(value)
-        if text:
-            blocks.append(f"【{_s(key)}】\n{text}")
-    return "\n\n".join(blocks) or _fit(raw, 1600)
-
-
-def _brief_doc(b: dict) -> dict:
-    return {
-        "name": _fname(str(b.get("created_at") or "")[:10], b.get("customer_name"), "简报") + ".md",
-        "tag": "拜访简报",
-        "meta": _s(str(b.get("created_at") or "")[:16].replace("T", " ")),
-        "body": f"客户：{_s(b.get('customer_name')) or '—'}\n\n" + _brief_text(b.get("content")),
     }
 
 
@@ -213,6 +180,7 @@ def _chat_doc(s: dict, messages: list[dict]) -> dict:
         "name": _fname(s.get("title") or "未命名对话", str(s.get("updated_at") or "")[:10]) + ".md",
         "tag": "问答记录",
         "meta": f"{s.get('msg_count', len(messages))} 条消息",
+        "date": str(s.get("updated_at") or "")[:10],
         "body": "\n\n".join(lines) or "（这段对话没有内容）",
     }
 
@@ -247,51 +215,38 @@ def _rows(docs: list[dict]) -> None:
     _html(f"<div class='vc-doc' style='padding:.35rem 1.05rem'>{body}</div>")
 
 
-def _cat(title: str, badge: str, sub: str, right: str, vec: bool = False) -> None:
-    """数据库分组头：类型 + 引擎徽标 + 一句说明 + 右侧统计。"""
-    _html(
-        f"""
-        <div class="vc-cat {'vec' if vec else ''}">
-          <span class="t">{esc(title)}</span>
-          <span class="vc-badge {'vec' if vec else ''}">{esc(badge)}</span>
-          <span class="s">{esc(sub)}</span>
-          <span class="r">{esc(right)}</span>
-        </div>
-        """
-    )
-
-
-def _group(
-    docs: list[dict],
-    title: str,
-    empty_text: str,
-    compact: bool = False,
-    unit: str = "份",
-) -> None:
-    """一类内容 = 一个折叠块：收起时只看目录，展开才铺内容。"""
-    label = f"{title} · {len(docs)} {unit}"
-    with st.expander(label, expanded=False):
-        if not docs:
-            _empty(empty_text)
-        elif compact:
-            _rows(docs)
-        else:
-            for doc in docs:
-                _doc_block(doc)
-
-
 def _public_files() -> list[dict]:
-    """公共资料清单：按文件名归并，只留名字和类型，不给分块。"""
-    groups: dict[str, str] = {}
+    """公共资料清单：按文件名归并，记录类型、日期、正文与是否已向量化。"""
+    contents: dict[str, list[str]] = {}
+    kinds: dict[str, str] = {}
+    vectorized: dict[str, bool] = {}
     for chunk in db.all_chunks():
         if chunk.get("doc_type") not in _PUBLIC_TYPES:
             continue
         name = _s(chunk.get("doc_name")) or "未命名资料"
-        groups.setdefault(name, _DOC_TYPE.get(chunk.get("doc_type"), "其他"))
-    return [
-        {"name": name, "tag": kind, "meta": "已入库"}
-        for name, kind in sorted(groups.items())
-    ]
+        kinds.setdefault(name, _DOC_TYPE.get(chunk.get("doc_type"), "其他"))
+        contents.setdefault(name, []).append(_s(chunk.get("content")))
+        if _s(chunk.get("vec")):
+            vectorized[name] = True
+    out = []
+    for name, kind in sorted(kinds.items()):
+        p = docs_dir() / name
+        day = (
+            datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d")
+            if p.is_file()
+            else ""
+        )
+        out.append(
+            {
+                "name": name,
+                "tag": kind,
+                "meta": "已入向量库" if vectorized.get(name) else "仅普通库",
+                "date": day,
+                "vec": bool(vectorized.get(name)),
+                "body": "\n\n".join(c for c in contents.get(name, []) if c),
+            }
+        )
+    return out
 
 
 def _retag_panel(files: list[dict]) -> None:
@@ -343,16 +298,68 @@ def _profile_ids() -> set[int]:
     return out
 
 
+def _view_row(doc: dict, key: str, mark: str = "", remove=None) -> None:
+    """一行数据 + 右侧「查看」；有 remove 时再给一个「移除」按钮。"""
+    widths = [4.6, 0.9, 0.9] if remove else [5.6, 1.0]
+    cols = st.columns(widths, vertical_alignment="center")
+    with cols[0]:
+        _html(
+            "<div class='vc-docrow' style='padding:.3rem .2rem'>"
+            f"<span class='fn'>▤ {esc(doc['name'])}</span>"
+            f"<span class='meta'>{esc(doc.get('raw_meta') or doc['meta'])}"
+            f"{' · ' + mark if mark else ''}</span></div>"
+        )
+    open_key = f"mydata_open_{key}"
+    opened = bool(st.session_state.get(open_key))
+    if cols[1].button(
+        "收起" if opened else "查看",
+        key=f"mydata_view_{key}",
+        use_container_width=True,
+    ):
+        st.session_state[open_key] = not opened
+        st.rerun()
+    if remove:
+        if cols[2].button("移除", key=f"mydata_rm_{key}", use_container_width=True):
+            try:
+                remove()
+            except Exception as e:
+                st.error(f"移出失败：{e}")
+                return
+            _flash("已移出向量库（记录本身保留）")
+            st.rerun()
+    if opened:
+        _doc_block(doc)
+
+
+def _view_rows(
+    docs: list[dict],
+    key_prefix: str,
+    can_view: bool = True,
+    allow_remove: bool = False,
+) -> None:
+    """一组数据行；管理员视图只列清单，不给查看/移除按钮。"""
+    if not can_view:
+        _rows(docs)
+        return
+    for i, doc in enumerate(docs):
+        _view_row(
+            doc,
+            f"{key_prefix}_{i}",
+            remove=doc.get("remove") if allow_remove else None,
+        )
+
+
 def _state_rows(
     docs: list[dict],
     indexed: set[int],
     key_prefix: str,
     empty_text: str,
+    can_view: bool = True,
 ) -> None:
-    """带入库状态的行：文件名 + 备注 + 已入库/未入库 + 一个开关按钮。
+    """带入库状态的行：文件名 + 备注 + 已入库/未入库 + 查看 + 开关按钮。
 
-    docs 里每项由页面注入 id / add / remove（callable），拜访纪要与拜访简报
-    共用这一套渲染，省得写两遍还容易写得不一样。
+    docs 里每项由页面注入 id / add / remove（callable），拜访纪要共用这一套渲染，
+    省得写两遍还容易写得不一样。
     """
     if not docs:
         _empty(empty_text)
@@ -360,8 +367,11 @@ def _state_rows(
     for doc in docs:
         did = int(doc["id"])
         on = did in indexed
-        c1, c2 = st.columns([5.4, 1.0], vertical_alignment="center")
-        with c1:
+        cols = st.columns(
+            [4.6, 0.9, 0.9] if can_view else [5.4, 1.0],
+            vertical_alignment="center",
+        )
+        with cols[0]:
             mark = (
                 "<b style='color:#2f7d6d'>已入库</b>"
                 if on
@@ -371,9 +381,22 @@ def _state_rows(
                 "<div class='vc-docrow' style='padding:.3rem .2rem'>"
                 f"<span class='fn'>▤ {esc(doc['name'])}</span>"
                 f"<span class='meta'>{esc(doc.get('raw_meta') or doc['meta'])} · {mark}</span></div>",
-                c1,
             )
-        with c2:
+        opened = False
+        if can_view:
+            open_key = f"mydata_open_{key_prefix}_{did}"
+            opened = bool(st.session_state.get(open_key))
+            if cols[1].button(
+                "收起" if opened else "查看",
+                key=f"mydata_view_{key_prefix}_{did}",
+                use_container_width=True,
+            ):
+                st.session_state[open_key] = not opened
+                st.rerun()
+            action_col = cols[2]
+        else:
+            action_col = cols[1]
+        with action_col:
             if on:
                 if st.button("移出", key=f"{key_prefix}_off_{did}"):
                     try:
@@ -392,6 +415,8 @@ def _state_rows(
                         return
                 _flash(f"已入库 {n} 个分块")
                 st.rerun()
+        if opened:
+            _doc_block(doc)
 
 
 def _index_all(docs: list[dict], indexed: set[int], key_prefix: str, unit: str = "条") -> None:
@@ -417,31 +442,6 @@ def _index_all(docs: list[dict], indexed: set[int], key_prefix: str, unit: str =
     st.rerun()
 
 
-def _bundle(groups: list[dict]) -> str:
-    """把页面上的文档拼成一个 Markdown 文件，供下载备份。
-
-    groups 形如 [{"title": "普通数据库（SQLite）", "sections": [("客户档案", docs), ...]}]，
-    导出文件里也保留「普通库 / 向量库」的分组，和页面看到的一致。
-    """
-    out = ["# 我的数据", "", f"导出时间：{datetime.now():%Y-%m-%d %H:%M}", ""]
-    for group in groups:
-        out.append(f"# {group['title']}")
-        out.append("")
-        for title, docs in group["sections"]:
-            out.append(f"## {title}")
-            out.append("")
-            for doc in docs:
-                out.append(f"### {doc['name']}")
-                out.append(f"*{doc['tag']} · {doc['meta']}*")
-                out.append("")
-                body = doc.get("body") or "（这份资料只记录文件名，分块内容不导出）"
-                out.append("```")
-                out.append(body)
-                out.append("```")
-                out.append("")
-    return "\n".join(out)
-
-
 def page_my_data() -> None:
     """「我的数据」：只读文档视图。代表=本人；管理人员=全公司，也可按代表看清单。"""
     if not session.is_logged_in():
@@ -452,16 +452,11 @@ def page_my_data() -> None:
     owner_ids = session.scope_ids()
     uid = user.get("id")
 
-    page_header(
-        "我的数据",
-        "普通库存原件，向量库存检索副本；拜访纪要与简报要手动入库",
-        right=today_str(),
-    )
+    page_header("我的数据", right=today_str())
     _show_flash()
 
     # 管理人员可按代表查看：选具体代表只看该代表的数据；管理人员视图始终只列清单
     selected_rep_id = None
-    selected_rep_name = ""
     if session.role() == "admin":
         reps = db.list_users(role="rep", active_only=True)
         names = ["全部代表"] + [r["display_name"] for r in reps]
@@ -478,7 +473,6 @@ def page_my_data() -> None:
             picked = next((r for r in reps if r["display_name"] == sel), None)
             if picked:
                 selected_rep_id = picked["id"]
-                selected_rep_name = picked["display_name"]
     if selected_rep_id is not None:
         owner_ids = [selected_rep_id]
         uid = selected_rep_id
@@ -487,18 +481,17 @@ def page_my_data() -> None:
 
     customers = db.list_customers_with_stats(owner_ids)
     visits = db.list_all_visits(limit=_MAX_VISITS, owner_ids=owner_ids)
-    briefs = db.list_all_briefs(limit=_MAX_BRIEFS, owner_ids=owner_ids)
     chat_rows = db.list_chat_sessions(limit=_MAX_CHATS, user_id=uid)
     files = _public_files()
+    for f in files:
+        f["remove"] = partial(service.unindex_document, f["name"])
 
     # 入库状态以 chunk 表为准（一次查询拿到全部，不逐条查）
     indexed_v = db.indexed_visit_ids()
-    indexed_b = db.indexed_brief_ids()
     indexed_p = _profile_ids()
 
     customer_docs = [_customer_doc(c) for c in customers]
     visit_docs = _dedupe([_visit_doc(v) for v in visits])
-    brief_docs = _dedupe([_brief_doc(b) for b in briefs])
     chat_docs = _dedupe(
         [_chat_doc(row, db.list_chat_messages(row["id"])) for row in chat_rows]
     )
@@ -507,9 +500,6 @@ def page_my_data() -> None:
     for doc, v in zip(visit_docs, visits):
         doc["raw_meta"] = doc["meta"]
         doc["meta"] += " · " + ("已入向量库" if v["id"] in indexed_v else "未入向量库")
-    for doc, b in zip(brief_docs, briefs):
-        doc["raw_meta"] = doc["meta"]
-        doc["meta"] += " · " + ("已入向量库" if b["id"] in indexed_b else "未入向量库")
 
     # 向量库里的行：带上「加入 / 移出」动作，和普通库共用同一份数据
     visit_rows = []
@@ -519,32 +509,22 @@ def page_my_data() -> None:
         doc["remove"] = partial(service.unindex_visit, v["id"])
         visit_rows.append(doc)
 
-    brief_rows = []
-    for doc, b in zip(brief_docs, briefs):
-        doc["id"] = b["id"]
-        doc["add"] = partial(service.index_brief, b["id"])
-        doc["remove"] = partial(service.unindex_brief, b["id"])
-        brief_rows.append(doc)
-
     profile_rows = [
         {
             "name": _fname("画像", c.get("name")) + ".md",
             "tag": "客户画像",
             "meta": "随档案自动入库" if c["id"] in indexed_p else "未入库",
+            "date": str(c.get("updated_at") or "")[:10],
+            "body": _customer_doc(c)["body"],
+            "remove": partial(service.unindex_customer_profile, c["id"]),
         }
         for c in customers
     ]
 
-    total_sql = (
-        len(customer_docs) + len(visit_docs) + len(brief_docs) + len(chat_docs)
-    )
+    total_sql = len(customer_docs) + len(visit_docs) + len(chat_docs)
     vec_visits = len([v for v in visits if v["id"] in indexed_v])
-    vec_briefs = len([b for b in briefs if b["id"] in indexed_b])
-    vec_total = len([c for c in customers if c["id"] in indexed_p]) + vec_visits + vec_briefs + len(files)
-    scope_label = (
-        selected_rep_name
-        or {"admin": "全公司", "manager": "本团队"}.get(session.role(), "本人")
-    )
+    files_vec = [f for f in files if f.get("vec")]
+    vec_total = len([c for c in customers if c["id"] in indexed_p]) + vec_visits + len(files_vec)
 
     # 扉页：两份库各装了什么，先分清楚再看内容
     _html(
@@ -560,7 +540,7 @@ def page_my_data() -> None:
               {total_sql}<span style="font-size:.74rem;font-weight:400;color:#8a98a0"> 条结构化记录</span>
             </div>
             <div style="font-size:.73rem;color:#4a5a63">
-              客户 {len(customer_docs)} · 拜访 {len(visit_docs)} · 简报 {len(brief_docs)} · 问答 {len(chat_docs)}
+              客户 {len(customer_docs)} · 拜访 {len(visit_docs)} · 问答 {len(chat_docs)}
             </div>
           </div>
           <div style="flex:1 1 250px;background:#fff;border:1px solid #e2e7ea;
@@ -573,145 +553,125 @@ def page_my_data() -> None:
               {vec_total}<span style="font-size:.74rem;font-weight:400;color:#8a98a0"> 条已入库</span>
             </div>
             <div style="font-size:.73rem;color:#4a5a63">
-              客户画像 {len([c for c in customers if c['id'] in indexed_p])} · 纪要 {vec_visits} · 简报 {vec_briefs} · 资料 {len(files)}
+              客户画像 {len([c for c in customers if c['id'] in indexed_p])} · 纪要 {vec_visits} · 资料 {len(files_vec)}
             </div>
           </div>
         </div>
-        <div style="font-size:.72rem;color:#8a98a0;margin-bottom:.2rem">
-          数据范围：{scope_label} · 普通库是原件，向量库是检索副本
-        </div>
         """
     )
-    st.caption(
-        "普通库存原件，向量库存检索用的副本：问答只会召回**已入库**的内容。"
-        "拜访纪要与拜访简报要手动加入向量库（在下面「向量数据库」里点「加入」），"
-        "客户画像随档案自动维护。"
+    # 筛选：先选库 / 客户 / 类型 / 日期，点「确认查看」后才在下方铺出数据
+    sql_sections = {
+        "客户档案": customer_docs,
+        "拜访记录": visit_docs,
+        "问答记录": chat_docs,
+        "公共资料": files,
+    }
+    vec_sections = {
+        "客户画像": profile_rows,
+        "拜访纪要": visit_rows,
+        "公共资料": files_vec,
+    }
+
+    customer_names: list[str] = []
+    for c in customers:
+        n = _s(c.get("name"))
+        if n and n not in customer_names:
+            customer_names.append(n)
+    name_opts = ["所有客户"] + customer_names
+
+    f1, f2, f3, f4 = st.columns([1.2, 1.3, 1.2, 1.1], vertical_alignment="bottom")
+    store = f1.selectbox("存储库", list(_STORES), key="mydata_store")
+    if st.session_state.get("mydata_name") not in name_opts:
+        st.session_state.pop("mydata_name", None)
+    name_pick = f2.selectbox("客户", name_opts, key="mydata_name")
+
+    is_sql = store == _STORES[0]
+    sections = sql_sections if is_sql else vec_sections
+    kind = f3.selectbox(
+        "类型",
+        ["全部类型"] + list(sections),
+        key="mydata_kind_sql" if is_sql else "mydata_kind_vec",
     )
+
+    # 日期只列出当前范围内确实有记录的日期
+    kinds_preview = list(sections) if kind == "全部类型" else [kind]
+    date_opts = ["全部日期"] + sorted(
+        {
+            _s(d.get("date"))
+            for k in kinds_preview
+            for d in sections[k]
+            if _s(d.get("date"))
+            and (
+                name_pick == "所有客户"
+                or name_pick.lower() in _s(d.get("name")).lower()
+            )
+        },
+        reverse=True,
+    )
+    if st.session_state.get("mydata_date_pick") not in date_opts:
+        st.session_state.pop("mydata_date_pick", None)
+    day_pick = f4.selectbox("日期", date_opts, key="mydata_date_pick")
+
+    if st.button("确认查看", type="primary", key="mydata_confirm"):
+        st.session_state["mydata_query"] = {
+            "store": store,
+            "name": name_pick,
+            "kind": kind,
+            "day": day_pick,
+        }
+
     if list_only:
-        compact = True
         st.caption("管理人员视图：只列文件名与类型，不展示正文。")
+
+    query = st.session_state.get("mydata_query")
+    if not query:
+        st.caption("选好条件后点「确认查看」，匹配的数据会显示在下方。")
     else:
-        compact = st.toggle(
-            "展开后只列文件名（收起正文，快速浏览全部条目）",
-            value=False,
-            key="mydata_compact",
-            help="关掉时点开折叠块会铺出每份文件的正文；打开后只显示文件名一行。",
+        q_is_sql = query["store"] == _STORES[0]
+        q_sections = sql_sections if q_is_sql else vec_sections
+        q_kinds = (
+            list(q_sections)
+            if query["kind"] == "全部类型"
+            else [query["kind"]]
         )
 
-    _cat(
-        "普通数据库",
-        "SQLite",
-        "业务记录逐条存储，改一条只影响这一条",
-        f"{total_sql} 条记录",
-    )
-    _group(
-        customer_docs,
-        "客户档案",
-        "还没有客户档案。去「我的客户」新建一位。",
-        compact=compact,
-    )
-    _group(
-        visit_docs,
-        "拜访记录",
-        "还没有拜访记录。去「拜访复盘」记一条。",
-        compact=compact,
-        unit="条",
-    )
-    _group(
-        brief_docs,
-        "拜访简报",
-        "还没有简报。在「我的客户 → 拜访简报」里生成一份。",
-        compact=compact,
-    )
-    _group(
-        chat_docs,
-        "问答记录",
-        "还没有对话。去「智能问答」问一句。",
-        compact=compact,
-        unit="段",
-    )
+        def _matched(doc: dict) -> bool:
+            if (
+                query["name"] != "所有客户"
+                and query["name"].lower() not in _s(doc.get("name")).lower()
+            ):
+                return False
+            if query["day"] != "全部日期" and _s(doc.get("date")) != query["day"]:
+                return False
+            return True
 
-    _cat(
-        "向量数据库",
-        "Chroma",
-        "记录切块后转成向量，问答按语义召回",
-        f"{vec_total} 条已入库",
-        vec=True,
-    )
+        total_shown = 0
+        for k in q_kinds:
+            docs = [d for d in q_sections[k] if _matched(d)]
+            if not docs:
+                continue
+            total_shown += len(docs)
+            st.markdown(f"**{k} · {len(docs)}**")
+            if (not q_is_sql) and k == "拜访纪要":
+                _index_all(docs, indexed_v, "vecv", unit="条")
+                _state_rows(docs, indexed_v, "vecv", "", can_view=not list_only)
+            else:
+                _view_rows(
+                    docs,
+                    f"{'sql' if q_is_sql else 'vec'}_{k}",
+                    can_view=not list_only,
+                    allow_remove=not q_is_sql,
+                )
+                if k == "公共资料" and not list_only:
+                    _retag_panel(docs)
 
-    with st.expander(f"客户画像 · {len(profile_rows)} 份（随档案自动入库）", expanded=False):
-        if profile_rows:
-            _rows(profile_rows)
-        else:
-            _empty("还没有客户，自然也没有画像。去「我的客户」新建一位。")
+        if not total_shown:
+            st.caption("没有匹配的记录，换个条件再确认试试。")
 
-    with st.expander(
-        f"拜访纪要 · {len(visit_rows)} 条（已入库 {vec_visits} 条）", expanded=False
-    ):
-        if visit_rows:
-            _index_all(visit_rows, indexed_v, "vecv", unit="条")
-            _state_rows(
-                visit_rows,
-                indexed_v,
-                "vecv",
-                "还没有拜访记录，先把拜访内容整理成纪要。",
-            )
-        else:
-            _empty("还没有拜访记录。去「拜访复盘」记一条，生成纪要后可加入向量库。")
-
-    with st.expander(
-        f"拜访简报 · {len(brief_rows)} 份（已入库 {vec_briefs} 份）", expanded=False
-    ):
-        if brief_rows:
-            _index_all(brief_rows, indexed_b, "vecb", unit="份")
-            _state_rows(
-                brief_rows,
-                indexed_b,
-                "vecb",
-                "还没有简报。在「我的客户 → 拜访简报」里生成一份。",
-            )
-        else:
-            _empty("还没有简报。生成后可在这里加入向量库，问答就能按客户召回。")
-
-    with st.expander(f"公共资料 · {len(files)} 份（只列文件名）", expanded=False):
-        if files:
-            _rows(files)
-            _retag_panel(files)
-        else:
-            _empty("还没有公共资料。展开下面「导入资料」上传一份。")
-
-    with st.expander("导入资料到向量库 · 上传文件 / 重建索引", expanded=False):
-        upload_panel()
-        st.divider()
-        rebuild_panel()
-
+    # 导入资料单独一栏：可选导入普通数据库或向量数据库
     st.divider()
-    if list_only:
-        st.caption("管理人员视图只列数据清单，不导出正文。")
-        return
-    st.download_button(
-        "⤓  导出我的数据（Markdown）",
-        data=_bundle(
-            [
-                {
-                    "title": "普通数据库（SQLite）",
-                    "sections": [
-                        ("客户档案", customer_docs),
-                        ("拜访记录", visit_docs),
-                        ("拜访简报", brief_docs),
-                        ("问答记录", chat_docs),
-                    ],
-                },
-                {
-                    "title": "向量数据库（Chroma）",
-                    "sections": [("公共资料", files)],
-                },
-            ]
-        ),
-        file_name=f"我的数据-{datetime.now():%Y%m%d}.md",
-        mime="text/markdown",
-        key="mydata_export",
+    _html(
+        "<div style='font-size:1rem;font-weight:600;color:#1c2a32;margin-bottom:.5rem'>"
+        "📥 导入资料</div>"
     )
-    st.caption(
-        "导出的是一个 .md 文件，分组与页面一致；向量库部分只列文件名，不含分块。"
-    )
+    upload_panel()

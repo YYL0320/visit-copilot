@@ -1,15 +1,12 @@
-"""地区经理视角：团队看板 + 拜访数量。
+"""地区经理视角：团队看板。
 
-两个页面放在一个文件里，因为它们看的是同一批数据，只是粒度不同：
-- `page_team()`          团队整体跑得怎么样，谁需要跟进
-- `page_visit_counts()`  每位代表每天拜访了几次（只看数量，不看沟通内容）
+`page_team()` 展示团队整体跑得怎么样；点成员右侧按钮进入该代表的客户视图
+（客户画像、拜访日期，按日期查看当天生成的拜访纪要）。
 
 `page_review()` 是管理人员的审阅页（逐条看内容并点评），保留在同一文件；
 它不进入经理菜单——经理账号的「能看内容」为 False，页面与问答工具同时收口。
 """
 from __future__ import annotations
-
-from datetime import date, timedelta
 
 import streamlit as st
 
@@ -26,7 +23,7 @@ from src.ui.blocks.stats import (
     section,
     today_str,
 )
-from src.ui.core import _html, _flash, _parse_due, _pop_later, _show_flash
+from src.ui.core import _html, _flash, _pop_later, _show_flash
 
 
 # ---------------- 团队看板 ----------------
@@ -63,65 +60,166 @@ def _member_rows(reps: list[dict]) -> None:
             else:
                 c4.html(chip("已完成", "ok"))
             c5.write(relative_day(r.get("last_visit")))
-            # 经理只能看数量，管理人员才进逐条审阅
-            can_read = session.can_read_visit_content()
-            if c6.button(
-                "看数量 →" if not can_read else "看拜访 →",
-                key=f"team_rev_{r['id']}",
-                use_container_width=True,
-            ):
-                st.session_state["review_rep"] = r["id"]
-                st.session_state["_page"] = "review" if can_read else "counts"
-                st.rerun()
+            # 管理人员进逐条审阅；地区经理进成员的客户视图
+            if session.can_read_visit_content():
+                if c6.button(
+                    "看拜访 →",
+                    key=f"team_rev_{r['id']}",
+                    use_container_width=True,
+                ):
+                    st.session_state["review_rep"] = r["id"]
+                    st.session_state["_page"] = "review"
+                    st.rerun()
+            else:
+                if c6.button(
+                    "客户 →",
+                    key=f"team_open_{r['id']}",
+                    use_container_width=True,
+                ):
+                    st.session_state["team_open_rep"] = r["id"]
+                    st.session_state.pop("team_minute", None)
+                    st.rerun()
             _html("<hr style='margin:4px 0;border:none;border-top:1px solid #f1f4f5'>")
 
 
-def _followups(scope) -> None:
-    """待跟进：团队里逾期与今日到期的待办，按紧急度排。"""
-    items = db.pending_todos_all(scope)
-    if not items:
-        st.caption("团队没有未完成的待办。")
+def _opened_member(reps: list[dict]) -> dict | None:
+    """当前打开展示的成员；越权或已不在团队时自动清掉。"""
+    rid = st.session_state.get("team_open_rep")
+    if rid is None:
+        return None
+    for r in reps:
+        if r["id"] == rid:
+            return r
+    st.session_state.pop("team_open_rep", None)
+    return None
+
+
+def _profile_card(c: dict) -> None:
+    """客户画像卡片：档案基本信息与关注点，只读。"""
+    focus = (c.get("focus") or "").strip()
+    tags = "".join(
+        f'<span style="display:inline-block;padding:2px 8px;border-radius:5px;'
+        f'background:#e4f0ee;color:#1f6e63;font-size:11px;font-weight:500;'
+        f'margin-right:6px">{esc(t.strip())}</span>'
+        for t in focus.split(",")
+        if t.strip()
+    )
+    _html(f"""
+        <div style="background:#fff;border:1px solid #e2e7ea;border-radius:10px;
+                    padding:.9rem 1.1rem;margin-bottom:.6rem;
+                    box-shadow:0 1px 2px rgba(28,42,50,.04)">
+          <div style="font-size:1.05rem;font-weight:700;color:#1c2a32;
+                      display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            {esc(c['name'])}
+            <span style="display:inline-block;padding:2px 8px;border-radius:5px;
+                         background:#e4f0ee;color:#1f6e63;font-size:11px;font-weight:500">
+              {esc(c.get('department') or '未填科室')}
+            </span>
+          </div>
+          <div style="display:flex;gap:16px;margin-top:.35rem;color:#4a5a63;
+                      font-size:.85rem;flex-wrap:wrap">
+            <span>医院：<b style="color:#1c2a32;font-weight:600">{esc(c.get('hospital') or '—')}</b></span>
+            <span>职称：<b style="color:#1c2a32;font-weight:600">{esc(c.get('title') or '—')}</b></span>
+            <span>拜访记录：<b style="color:#1c2a32;font-weight:600">{c.get('visit_count', 0)} 次</b></span>
+            <span>未完成待办：<b style="color:#1c2a32;font-weight:600">{c.get('pending_todos', 0)} 项</b></span>
+          </div>
+          {f'<div style="margin-top:.45rem">{tags}</div>' if tags else ''}
+          <div style="margin-top:.35rem;color:#8a98a0;font-size:.8rem">
+            备注：{esc(c.get('notes') or '—')}
+          </div>
+        </div>
+        """)
+
+
+def _render_minutes(v: dict) -> None:
+    """只读渲染一次拜访生成的纪要：沟通要点、待办、下一步建议。"""
+    st.markdown(
+        f"**拜访日期**：{esc(v.get('visit_date') or '—')}　｜　"
+        f"**方式**：{esc(v.get('mode') or '—')}"
+    )
+    st.markdown("**沟通要点**")
+    st.write(v.get("key_points") or "—")
+    st.markdown("**待办**")
+    lines = _visit_todo_lines(v.get("todos"))
+    if lines:
+        for line in lines:
+            st.markdown(f"- {line}")
+    else:
+        st.caption("无")
+    st.markdown("**下一步建议**")
+    st.write(v.get("next_steps") or "—")
+
+
+def _member_detail(rep: dict) -> None:
+    """成员详情：该代表的客户画像与拜访日期，可按日期查看生成的拜访纪要。"""
+    if st.button("← 返回团队看板", key="team_detail_back"):
+        st.session_state.pop("team_open_rep", None)
+        st.session_state.pop("team_minute", None)
+        st.rerun()
+
+    page_header(
+        rep["display_name"],
+        f"{rep.get('team') or '未设团队'} · 客户画像与拜访纪要",
+        right=today_str(),
+    )
+
+    customers = db.list_customers_with_stats([rep["id"]])
+    if not customers:
+        st.caption("该代表还没有客户档案。")
         return
 
-    today = date.today()
-    rows = []
-    for it in items:
-        d = _parse_due(it.get("due"))
-        if d is None:
+    for c in customers:
+        _profile_card(c)
+        visits = db.list_visits(c["id"], limit=500)
+        if not visits:
+            st.caption("该客户还没有拜访记录。")
+            st.divider()
             continue
-        delta = (d - today).days
-        if delta < 0:
-            rows.append((0, f"逾期 {-delta} 天", "danger", it))
-        elif delta == 0:
-            rows.append((1, "今日到期", "warn", it))
-        elif delta <= 7:
-            rows.append((2, f"{delta} 天后", "muted", it))
 
-    if not rows:
-        st.caption("没有临期待办（只显示逾期 / 今日 / 7 天内到期的）。")
-        return
+        by_day: dict[str, dict] = {}
+        for v in visits:
+            d = v.get("visit_date") or "未填日期"
+            it = by_day.setdefault(d, {"count": 0, "modes": set()})
+            it["count"] += 1
+            if v.get("mode"):
+                it["modes"].add(v["mode"])
 
-    rows.sort(key=lambda x: (x[0], x[3].get("due") or ""))
-    # 地区经理不看沟通内容：待办原文属于拜访内容，经理只看到「有一项待跟进」与客户信息。
-    can_read = session.can_read_visit_content()
-    for _, label, tone, it in rows[:12]:
-        who = it["customer_name"]
-        hosp = it.get("hospital") or ""
-        task = esc(it["task"]) if can_read else "一项待跟进事项"
-        _html(f"""
-            <div class="vc-row" style="border:1px solid #eef2f3;margin-bottom:4px">
-              {chip(label, tone)}
-              <div style="flex:1;min-width:0">
-                <div style="font-size:.86rem;color:#1c2a32">{task}</div>
-                <div class="vc-muted">{esc(who)}{' · ' + esc(hosp) if hosp else ''}</div>
-              </div>
-            </div>
-            """)
+        with st.container(key=f"team_dates_{c['id']}"):
+            for d, it in sorted(by_day.items(), reverse=True):
+                d1, d2, d3, d4 = st.columns([2.2, 2.0, 0.8, 1.2])
+                d1.markdown(f"**{esc(d)}**")
+                d2.write("、".join(sorted(it["modes"])) or "—")
+                d3.write(f"{it['count']} 次")
+                opened = st.session_state.get("team_minute") == (c["id"], d)
+                if d4.button(
+                    "收起纪要" if opened else "查看纪要 →",
+                    key=f"team_minute_{c['id']}_{d}",
+                    use_container_width=True,
+                ):
+                    if opened:
+                        st.session_state.pop("team_minute", None)
+                    else:
+                        st.session_state["team_minute"] = (c["id"], d)
+                    st.rerun()
+
+        sel = st.session_state.get("team_minute")
+        if sel and sel[0] == c["id"]:
+            st.caption(f"客户：{c['name']} ｜ 拜访日期：{sel[1]} ｜ 以下为当天生成的拜访纪要")
+            for v in visits:
+                if (v.get("visit_date") or "未填日期") == sel[1]:
+                    _render_minutes(v)
+        st.divider()
 
 
 def page_team() -> None:
     scope = session.scope_ids()
     reps = db.rep_rankings(scope, days=30)
+
+    opened = _opened_member(reps)
+    if opened is not None:
+        _member_detail(opened)
+        return
+
     metrics = db.overview_metrics(scope)
     visits7 = db.count_visits(owner_ids=scope, since_days=7)
 
@@ -167,162 +265,9 @@ def page_team() -> None:
 
     section(
         "成员进展",
-        "点右侧进入该代表的拜访审阅" if session.can_read_visit_content() else "点右侧看该代表每天的拜访数量",
+        "点右侧进入该代表的拜访审阅" if session.can_read_visit_content() else "点右侧查看该代表的客户画像与拜访纪要",
     )
     _member_rows(reps)
-
-    section("待跟进", "逾期 / 今日 / 7 天内到期的团队待办")
-    _followups(scope)
-
-
-# ---------------- 拜访数量（地区经理） ----------------
-
-
-def page_visit_counts() -> None:
-    """经理视图：每天每位代表拜访了几次、覆盖了几位客户。
-
-    刻意不渲染沟通要点、待办原文、原始记录与点评——**经理不看对话内容**。
-    数据仍按 `session.scope_ids()` 收口，只能看到本团队。
-    """
-    scope = session.scope_ids()
-    reps = [
-        r
-        for r in db.list_users(role="rep", active_only=True)
-        if scope is None or r["id"] in scope
-    ]
-    team = (session.current_user() or {}).get("team") or "本团队"
-
-    page_header(
-        "拜访数量",
-        f"{team} · 每天拜访次数与客户覆盖，不含沟通内容",
-        right=today_str(),
-    )
-
-    # 从团队看板点「看数量 →」进来时预选该代表
-    preset = st.session_state.pop("review_rep", None)
-    names = ["全部代表"] + [r["display_name"] for r in reps]
-    if preset is not None:
-        for r in reps:
-            if r["id"] == preset:
-                st.session_state["counts_rep_sel"] = r["display_name"]
-    if st.session_state.get("counts_rep_sel") not in names:
-        st.session_state["counts_rep_sel"] = names[0]
-
-    c1, c2 = st.columns([1, 1.6])
-    with c1:
-        sel = st.selectbox("代表", names, key="counts_rep_sel")
-    with c2:
-        _html("<div style='height:1.55rem'></div>")
-        span = st.pills(
-            "时间范围",
-            ["近 7 天", "近 14 天", "近 30 天"],
-            default="近 7 天",
-            label_visibility="collapsed",
-            key="counts_span",
-        )
-    days = {"近 7 天": 7, "近 14 天": 14, "近 30 天": 30}.get(span, 7)
-
-    rep_id = None
-    if sel != "全部代表":
-        rep_id = next((r["id"] for r in reps if r["display_name"] == sel), None)
-
-    m = db.visit_activity_metrics(scope, rep_id)
-    kpi_cards(
-        [
-            {"label": "今天拜访", "value": m["today"], "unit": "次", "hint": today_str()},
-            {
-                "label": "近 7 天",
-                "value": m["d7"],
-                "unit": "次",
-                "hint": f"日均 {m['d7'] / 7:.1f} 次",
-            },
-            {
-                "label": "近 30 天",
-                "value": m["d30"],
-                "unit": "次",
-                "hint": f"日均 {m['avg_per_day']} 次",
-            },
-            {
-                "label": "活跃代表",
-                "value": m["active_reps"],
-                "unit": "人",
-                "hint": f"近 7 天有拜访记录；覆盖 {m['customers']} 位客户",
-            },
-        ]
-    )
-
-    rows = db.visit_counts_by_day(scope, days=days, rep_id=rep_id)
-    if not rows:
-        st.info(f"近 {days} 天没有拜访记录。")
-        return
-
-    # 日期 → {代表 id: 次数}；代表列只保留期间内有记录的人，避免整列空白
-    by_day: dict[str, dict[int, int]] = {}
-    rep_name: dict[int, str] = {}
-    for r in rows:
-        rep_name[r["rep_id"]] = r["rep_name"]
-        by_day.setdefault(r["visit_date"], {})[r["rep_id"]] = r["visits"]
-    order = [r["id"] for r in reps if r["id"] in rep_name]
-    order += [rid for rid in rep_name if rid not in set(order)]
-
-    today_iso = date.today().isoformat()
-    dates = [(date.today() - timedelta(days=i)).isoformat() for i in range(days)]
-    # 录入成未来日期的记录也列出来，避免「汇总里有、矩阵里没有」
-    dates = sorted(set(dates) | set(by_day), reverse=True)
-    table = []
-    for d in dates:
-        label = d + "（今天）" if d == today_iso else (d + "（未来）" if d > today_iso else d)
-        item: dict = {"日期": label}
-        total = 0
-        for rid in order:
-            n = by_day.get(d, {}).get(rid, 0)
-            item[rep_name[rid]] = n
-            total += n
-        item["合计"] = total
-        table.append(item)
-    # 宽表在手机上无法阅读：桌面端保留矩阵，手机端换成按代表汇总卡片
-    with st.container(key="counts_daily"):
-        section("每天拜访次数", "行是日期、列是代表；0 表示当天没有记录")
-        st.dataframe(table, width="stretch", hide_index=True)
-
-    summary = db.visit_rep_summary(scope, days=days, rep_id=rep_id)
-    with st.container(key="counts_by_rep"):
-        section(f"近 {days} 天按代表汇总", "日均按自然日算，覆盖客户去重")
-        st.dataframe(
-            [
-                {
-                    "代表": s["rep_name"],
-                    "拜访次数": s["visits"],
-                    "日均": round(s["visits"] / days, 1),
-                    "覆盖客户": s["customers"],
-                    "有拜访天数": s["active_days"],
-                    "最近拜访": relative_day(s["last_visit"]),
-                }
-                for s in summary
-            ],
-            width="stretch",
-            hide_index=True,
-        )
-
-    with st.container(key="counts_cards"):
-        section(f"近 {days} 天按代表汇总", "每位代表的拜访次数与客户覆盖")
-        for s in summary:
-            _html(f"""
-                <div class="vc-kpi" style="margin-bottom:.5rem">
-                  <div class="k">{esc(s['rep_name'])}</div>
-                  <div class="v">{s['visits']}<small>次</small></div>
-                  <div class="h">
-                    日均 {s['visits'] / days:.1f} 次 · 覆盖 {s['customers']} 位客户 ·
-                    有拜访 {s['active_days']} 天 · 最近 {esc(relative_day(s['last_visit']))}
-                  </div>
-                </div>
-                """)
-        st.caption("手机端展示按代表汇总；按日矩阵请在电脑端查看。")
-
-    st.caption(
-        "本页只统计次数与客户覆盖。代表的沟通要点、待办原文、原始记录与纪要不在此展示，"
-        "仅归属代表本人与管理人员可见。"
-    )
 
 
 # ---------------- 拜访审阅 ----------------

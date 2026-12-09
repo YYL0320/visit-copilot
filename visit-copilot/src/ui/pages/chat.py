@@ -5,10 +5,9 @@ import json
 
 import streamlit as st
 
-from src import agent, auth, db, scope as vc_scope
+from src import agent, db, scope as vc_scope
 
 from src.ui import session
-from src.ui.core import _html
 
 # 空对话时的示例问题：点一下直接问，比只给占位文字更容易被用起来
 _CHAT_SUGGESTIONS = {
@@ -67,7 +66,7 @@ def _chat_title_from(prompt: str) -> str:
 
 
 def _chat_session_list(sid: int | None, user_id: int | None) -> None:
-    """左侧会话列表：新建 / 切换 / 删除（带确认）。"""
+    """历史会话列表（整页展示）：新建 / 切换 / 删除（带确认）。"""
     if st.button("＋ 新对话", key="chat_new", type="primary", use_container_width=True):
         st.session_state["_chat_sid"] = None
         st.session_state.pop("_chat_pending_del", None)
@@ -99,9 +98,7 @@ def _chat_session_list(sid: int | None, user_id: int | None) -> None:
     for s in sessions:
         active = s["id"] == sid
         title = s["title"] or "新对话"
-        if len(title) > 13:
-            title = title[:13] + "…"
-        _ct, _cd = st.columns([0.84, 0.16], gap="small")
+        _ct, _cd = st.columns([0.9, 0.1], gap="small")
         if _ct.button(
             ("▸ " if active else "") + title,
             key=f"chat_open_{s['id']}",
@@ -113,24 +110,13 @@ def _chat_session_list(sid: int | None, user_id: int | None) -> None:
             st.session_state.pop("_chat_pending_del", None)
             st.session_state["chat_history_open"] = False
             st.rerun()
-        if _cd.button("✕", key=f"chat_del_{s['id']}", use_container_width=True, help="删除这个对话"):
+        if _cd.button("🗑", key=f"chat_del_{s['id']}", use_container_width=True, help="删除这个对话"):
             st.session_state["_chat_pending_del"] = s["id"]
             st.rerun()
 
 
 def _chat_empty_state() -> str | None:
-    """空对话时的说明卡 + 示例问题，返回被点中的示例（没有则 None）。"""
-    _html("""
-        <div style="background:#fff;border:1px solid #e2e7ea;border-radius:10px;
-                    padding:1.1rem 1.2rem;margin-bottom:1rem;
-                    box-shadow:0 1px 2px rgba(28,42,50,.04),0 4px 16px rgba(28,42,50,.06)">
-          <div style="font-size:1.02rem;font-weight:600;color:#1c2a32;margin-bottom:.35rem">问什么都可以</div>
-          <div style="color:#4a5a63;font-size:.85rem;line-height:1.75">
-            业务问题实时查数据库（客户档案 / 拜访历史 / 待办），资料问题检索向量库并标注出处。<br>
-            支持连续追问：先问「张医生最近一次拜访聊了什么」，再接着问「他有什么没完成的待办」。
-          </div>
-        </div>
-        """)
+    """空对话时的示例问题，返回被点中的示例（没有则 None）。"""
     picked = None
     _cols = st.columns(2)
     suggestions = _CHAT_SUGGESTIONS.get(session.role(), _CHAT_SUGGESTIONS["rep"])
@@ -220,15 +206,8 @@ def _chat_main(sid: int | None, uid: int | None) -> None:
 def page_chat():
     user = session.current_user() or {}
     uid = user.get("id")
-    scope_text = auth.ROLES.get(session.role(), {}).get("scope", "本人客户")
 
     st.header("智能问答")
-    st.caption(
-        "用自然语言查客户数据（档案/拜访/待办）与向量库资料。"
-        "回答会标注数据来源，历史对话自动保存，可随时切换或删除。"
-        f"当前可见范围：{scope_text}。"
-        + ("" if session.can_read_visit_content() else "经理账号只能查到拜访频次与档案，沟通内容不开放。")
-    )
 
     sid = st.session_state.get("_chat_sid")
     if sid:
@@ -248,11 +227,7 @@ def page_chat():
         st.rerun()
 
     if show_history:
-        col_list, col_chat = st.columns([1, 2.6], gap="large")
-        with col_list:
-            with st.container(key="chat_list"):
-                _chat_session_list(sid, uid)
-        with col_chat:
-            _chat_main(sid, uid)
+        with st.container(key="chat_list"):
+            _chat_session_list(sid, uid)
     else:
         _chat_main(sid, uid)

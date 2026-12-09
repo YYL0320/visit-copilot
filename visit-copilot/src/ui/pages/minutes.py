@@ -49,8 +49,6 @@ def _minutes_form(customer: dict, key_prefix: str):
         loaded = up.getvalue().decode("utf-8-sig", errors="ignore")
         st.session_state.setdefault(f"{key_prefix}_raw", loaded)
     raw_text = st.text_area("拜访原始记录", height=220, key=f"{key_prefix}_raw")
-    if up is None:
-        st.caption("没有现成记录？可以用上面的「实时录音」边说边转写，或粘贴/上传样例（`data/samples/`）。")
 
     if st.button(
         "📝 生成纪要并保存",
@@ -123,10 +121,5 @@ def page_minutes():
     names = {f"{c['name']}（{c.get('department') or '未填科室'}）": c for c in customers}
     sel_name = st.selectbox("选择客户", list(names.keys()), key="min_sel")
     customer = names[sel_name]
-
-    st.caption(
-        "粘贴、上传或直接录音，生成沟通要点、待办与下一步建议，并自动存入该客户档案。"
-        "实时录音会在说话过程中分段出字，确认后再填入原始记录。"
-    )
 
     _minutes_form(customer, "rv")

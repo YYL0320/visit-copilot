@@ -19,12 +19,13 @@ def generate_brief(
     visit_ids: list[int] | None = None,
     on_stage: Callable[[str], None] | None = None,
 ) -> dict:
-    """生成拜访简报并保存。
+    """生成拜访简报（临时结果，不落库）。
 
-    流程：取客户 + 每次拜访记录（默认最近3次，可指定）→ 检索知识库 → 组 prompt → 调模型 → 写入 brief 表。
+    流程：取客户 + 每次拜访记录（默认最近3次，可指定）→ 检索知识库 → 组 prompt → 调模型。
+    简报只在调用方（界面会话）临时保留，软件关闭后自动清除，不写入 SQLite 与向量库。
     - visit_ids：本次要参考拜访记录 id 列表；不传则取最近 3 次
     - on_stage：可选的进度回调（HTTP 接口用于 SSE 阶段事件），只报阶段名，不参与业务
-    返回 {customer, brief, brief_id, refs}。
+    返回 {customer, brief, refs}。
     """
     customer = db.get_customer(customer_id)
     if not customer:
@@ -72,12 +73,10 @@ def generate_brief(
         }
         for v in visits
     ]
-    brief_id = db.add_brief(customer_id, json.dumps(result, ensure_ascii=False))
-
+    # 简报不写数据库、不进向量库：由调用方决定是否在当前会话中临时保留。
     return {
         "customer": customer,
         "brief": result,
-        "brief_id": brief_id,
         "refs": result["_refs"],
     }
 
@@ -159,46 +158,6 @@ def unindex_visit(visit_id: int) -> None:
     index_sync.delete_visit_notes(visit_id)
 
 
-def is_brief_indexed(brief_id: int) -> bool:
-    """该份拜访简报是否已加入语义检索。"""
-    return index_sync.has_chunk(index_sync.brief_doc_name(brief_id))
-
-
-def index_brief(brief_id: int) -> int:
-    """把一份拜访简报加入语义检索，返回写入块数（0 表示简报不存在）。
-
-    与拜访纪要一样是**显式动作**：简报由模型生成，入库前让人看一眼，
-    避免把不准确的准备话术当成「事实」被检索出来。
-    """
-    b = db.get_brief(brief_id)
-    if not b:
-        return 0
-    c = db.get_customer(b["customer_id"]) or {}
-    return index_sync.sync_brief_notes({**b, "customer_name": c.get("name")})
-
-
-def unindex_brief(brief_id: int) -> None:
-    """把一份拜访简报移出语义检索（简报本身保留）。"""
-    index_sync.delete_brief_notes(brief_id)
-
-
-def sync_brief_chunk(brief_id: int) -> None:
-    """简报被编辑后，若已在检索里则重建分块；未入库的不动。"""
-    import logging
-
-    logger = logging.getLogger(__name__)
-    try:
-        if not is_brief_indexed(brief_id):
-            return
-        b = db.get_brief(brief_id)
-        if not b:
-            return
-        c = db.get_customer(b["customer_id"]) or {}
-        index_sync.sync_brief_notes({**b, "customer_name": c.get("name")})
-    except Exception as e:  # 索引不同步不影响简报已保存
-        logger.warning(f"拜访简报 #{brief_id} 检索分块同步失败: {e}")
-
-
 def sync_customer_profile(customer_id: int) -> int:
     """重建某客户的画像分块（新增 / 编辑客户后调用），返回写入块数。
 
@@ -209,6 +168,16 @@ def sync_customer_profile(customer_id: int) -> int:
     if not c:
         return 0
     return index_sync.sync_customer_profile(c)
+
+
+def unindex_customer_profile(customer_id: int) -> None:
+    """把某客户的画像移出语义检索（档案本身保留）。"""
+    index_sync.delete_document(index_sync.profile_doc_name(customer_id))
+
+
+def unindex_document(doc_name: str) -> None:
+    """把一份公共资料移出向量库，分块保留在普通库。"""
+    index_sync.unindex_document(doc_name)
 
 
 def sync_visit_chunk(visit_id: int) -> None:

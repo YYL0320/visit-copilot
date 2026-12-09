@@ -660,66 +660,6 @@ def count_visits(customer_id: int | None = None, owner_ids=None, since_days: int
 # ---- 拜访简报 brief ----
 
 
-def add_brief(customer_id: int, content: str) -> int:
-    """新增一份拜访简报（content 为 JSON 字符串），返回 brief id。"""
-    conn = _conn()
-    try:
-        cur = conn.execute(
-            "INSERT INTO brief (customer_id, content, created_at) VALUES (?, ?, ?)",
-            (customer_id, content, _now()),
-        )
-        conn.commit()
-        return cur.lastrowid
-    finally:
-        conn.close()
-
-
-def list_briefs(customer_id: int, limit: int = 50) -> list[dict]:
-    """返回某客户的简报，按时间倒序。"""
-    conn = _conn()
-    try:
-        rows = conn.execute(
-            "SELECT * FROM brief WHERE customer_id = ? ORDER BY id DESC LIMIT ?",
-            (customer_id, limit),
-        ).fetchall()
-        return [dict(r) for r in rows]
-    finally:
-        conn.close()
-
-
-def get_brief(brief_id: int) -> dict | None:
-    """按 id 取一份简报。"""
-    conn = _conn()
-    try:
-        row = conn.execute("SELECT * FROM brief WHERE id = ?", (brief_id,)).fetchone()
-        return dict(row) if row else None
-    finally:
-        conn.close()
-
-
-def update_brief(brief_id: int, content: str) -> None:
-    """更新简报内容。"""
-    conn = _conn()
-    try:
-        conn.execute(
-            "UPDATE brief SET content = ?, updated_at = ?, edited = 1 WHERE id = ?",
-            (content, _now(), brief_id),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def delete_brief(brief_id: int) -> None:
-    """删除一份简报。"""
-    conn = _conn()
-    try:
-        conn.execute("DELETE FROM brief WHERE id = ?", (brief_id,))
-        conn.commit()
-    finally:
-        conn.close()
-
-
 def count_briefs(customer_id: int | None = None, owner_ids=None) -> int:
     """统计简报数量。"""
     where, params = _owner_where(owner_ids, "c")
@@ -899,6 +839,16 @@ def chunk_stats(owner_ids=None) -> dict:
             "chunk_count": chunk_count,
             "by_type": {r["doc_type"]: r["c"] for r in by_type},
         }
+    finally:
+        conn.close()
+
+
+def clear_chunk_vecs(doc_name: str) -> None:
+    """把某文档全部分块的向量置空（只移出向量库，分块本身保留）。"""
+    conn = _conn()
+    try:
+        conn.execute("UPDATE chunk SET vec = '' WHERE doc_name = ?", (doc_name,))
+        conn.commit()
     finally:
         conn.close()
 
@@ -1101,27 +1051,6 @@ def list_all_visits(limit: int = 500, owner_ids=None) -> list[dict]:
         conn.close()
 
 
-def list_all_briefs(limit: int = 500, owner_ids=None) -> list[dict]:
-    """全部简报（带客户姓名），按生成时间倒序。"""
-    where, params = _owner_where(owner_ids, "c")
-    conn = _conn()
-    try:
-        rows = conn.execute(
-            f"""
-            SELECT b.*, c.name AS customer_name, c.hospital AS hospital
-            FROM brief b
-            LEFT JOIN customer c ON c.id = b.customer_id
-            WHERE 1=1{where}
-            ORDER BY b.id DESC
-            LIMIT ?
-            """,
-            (*params, limit),
-        ).fetchall()
-        return [dict(r) for r in rows]
-    finally:
-        conn.close()
-
-
 def indexed_visit_ids() -> set[int]:
     """已加入语义检索的拜访 id 集合。
 
@@ -1129,11 +1058,6 @@ def indexed_visit_ids() -> set[int]:
     避免在列表里逐条 `has_chunks()`。
     """
     return _indexed_ids("visit_note")
-
-
-def indexed_brief_ids() -> set[int]:
-    """已加入语义检索的简报 id 集合（doc_name 约定为「拜访简报#<id>」）。"""
-    return _indexed_ids("brief")
 
 
 def _indexed_ids(doc_type: str) -> set[int]:
@@ -1476,125 +1400,6 @@ def visit_daily_counts(days: int = 30, owner_ids=None, rep_id: int | None = None
         d = (start + timedelta(days=i)).isoformat()
         out.append({"date": d, "count": got.get(d, 0)})
     return out
-
-
-def visit_counts_by_day(
-    owner_ids=None, days: int = 30, rep_id: int | None = None
-) -> list[dict]:
-    """按「日期 × 代表」统计拜访条数：每天每人一行，没有拜访的组合不出现。
-
-    只取计数，不碰 key_points / raw_text / todos——地区经理的拜访数量视图专用。
-    返回 [{visit_date, rep_id, rep_name, visits, customers}]，日期倒序。
-    """
-    days = max(1, min(int(days), 365))
-    since = (date.today() - timedelta(days=days - 1)).isoformat()
-    where, params = _owner_where(owner_ids, "c")
-    cond, args = "", []
-    if rep_id is not None:
-        cond = " AND c.owner_id = ?"
-        args.append(rep_id)
-    conn = _conn()
-    try:
-        rows = conn.execute(
-            f"""
-            SELECT v.visit_date AS visit_date, c.owner_id AS rep_id,
-                   COALESCE(u.display_name, '未分配') AS rep_name,
-                   COUNT(*) AS visits,
-                   COUNT(DISTINCT v.customer_id) AS customers
-            FROM visit v
-            JOIN customer c ON c.id = v.customer_id
-            LEFT JOIN app_user u ON u.id = c.owner_id
-            WHERE v.visit_date >= ?{cond}{where}
-            GROUP BY v.visit_date, c.owner_id
-            ORDER BY v.visit_date DESC, u.display_name
-            """,
-            (since, *args, *params),
-        ).fetchall()
-        return [dict(r) for r in rows]
-    finally:
-        conn.close()
-
-
-def visit_activity_metrics(owner_ids=None, rep_id: int | None = None) -> dict:
-    """拜访数量指标：今天 / 近 7 天 / 近 30 天的次数，活跃代表数。
-
-    「活跃」定义为近 7 天有拜访记录的代表（按客户归属算）。
-    """
-    today = date.today()
-    d7 = (today - timedelta(days=6)).isoformat()
-    d30 = (today - timedelta(days=29)).isoformat()
-    where, params = _owner_where(owner_ids, "c")
-    cond, args = "", []
-    if rep_id is not None:
-        cond = " AND c.owner_id = ?"
-        args.append(rep_id)
-    conn = _conn()
-    try:
-        row = conn.execute(
-            f"""
-            SELECT
-              SUM(CASE WHEN v.visit_date = ? THEN 1 ELSE 0 END) AS today,
-              SUM(CASE WHEN v.visit_date >= ? THEN 1 ELSE 0 END) AS d7,
-              SUM(CASE WHEN v.visit_date >= ? THEN 1 ELSE 0 END) AS d30,
-              COUNT(DISTINCT CASE WHEN v.visit_date >= ? THEN c.owner_id END) AS active_reps,
-              COUNT(DISTINCT CASE WHEN v.visit_date >= ? THEN v.customer_id END) AS customers
-            FROM visit v
-            JOIN customer c ON c.id = v.customer_id
-            WHERE v.visit_date >= ?{cond}{where}
-            """,
-            (
-                today.isoformat(),
-                d7,
-                d30,
-                d7,
-                d30,
-                d30,
-                *args,
-                *params,
-            ),
-        ).fetchone()
-        out = {k: int(row[k] or 0) for k in ("today", "d7", "d30", "active_reps", "customers")}
-    finally:
-        conn.close()
-    out["avg_per_day"] = round(out["d30"] / 30, 1) if out["d30"] else 0.0
-    return out
-
-
-def visit_rep_summary(
-    owner_ids=None, days: int = 30, rep_id: int | None = None
-) -> list[dict]:
-    """期间每位代表的拜访总量：次数、覆盖客户数、有拜访天数、最近拜访日。
-
-    与 `visit_counts_by_day` 同一口径（含今天共 days 天），只统计不取内容。
-    """
-    days = max(1, min(int(days), 365))
-    since = (date.today() - timedelta(days=days - 1)).isoformat()
-    where, params = _owner_where(owner_ids, "c")
-    cond, args = "", []
-    if rep_id is not None:
-        cond = " AND c.owner_id = ?"
-        args.append(rep_id)
-    conn = _conn()
-    try:
-        rows = conn.execute(
-            f"""
-            SELECT c.owner_id AS rep_id, COALESCE(u.display_name, '未分配') AS rep_name,
-                   COUNT(*) AS visits,
-                   COUNT(DISTINCT v.customer_id) AS customers,
-                   COUNT(DISTINCT v.visit_date) AS active_days,
-                   MAX(v.visit_date) AS last_visit
-            FROM visit v
-            JOIN customer c ON c.id = v.customer_id
-            LEFT JOIN app_user u ON u.id = c.owner_id
-            WHERE v.visit_date >= ?{cond}{where}
-            GROUP BY c.owner_id
-            ORDER BY visits DESC, u.display_name
-            """,
-            (since, *args, *params),
-        ).fetchall()
-        return [dict(r) for r in rows]
-    finally:
-        conn.close()
 
 
 def visits_for_review(

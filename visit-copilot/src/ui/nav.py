@@ -7,8 +7,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from src import asr, db, embedding, index_sync
-from src.config import get_settings
+from src import embedding, index_sync
 from src.ui import session
 from src.ui.core import _html
 
@@ -23,8 +22,6 @@ PAGES: dict[str, list[tuple[str, str]]] = {
     "manager": [
         ("chat", "✦  智能问答"),
         ("team", "◈  团队看板"),
-        ("counts", "▦  拜访数量"),
-        ("customers", "◉  客户档案"),
     ],
     "admin": [
         ("overview", "▣  经营总览"),
@@ -40,34 +37,6 @@ PAGES: dict[str, list[tuple[str, str]]] = {
 def pages_for(role: str) -> list[tuple[str, str]]:
     """某角色的菜单；未知角色退回代表视角，不暴露管理入口。"""
     return PAGES.get(role, PAGES["rep"])
-
-
-def _model_label() -> str:
-    return get_settings().llm_model or "DeepSeek"
-
-
-def _index_label() -> str:
-    """向量栈状态。轻量自检（不加载模型），不一致时打感叹号。"""
-    emb = db.get_setting("index_embedding_backend") or "未建索引"
-    vec = db.get_setting("index_vector_backend") or ""
-    emb_label = {"bge": "BGE 语义", "hash": "哈希"}.get(emb, emb)
-    vec_label = {"chroma": "Chroma", "brute": "暴力扫描"}.get(vec, vec)
-    label = f"{emb_label} · {vec_label}" if vec_label else emb_label
-    try:
-        if index_sync.check(light=True)["status"] in ("mismatch", "lag", "unbuilt"):
-            label += " ⚠"
-    except Exception:
-        pass
-    return label
-
-
-def _rank_label() -> str:
-    try:
-        from src.rerank import rerank_available
-
-        return "RRF + Rerank" if rerank_available() else "RRF"
-    except Exception:
-        return "RRF"
 
 
 def _user_card() -> None:
@@ -122,22 +91,6 @@ def _sidebar() -> None:
             ):
                 st.session_state["_page"] = key
                 st.rerun()
-
-        # 开了云端语音转写就不能再笼统说「数据不出本机」：录音片段会发出去
-        _privacy = "本地运行 · 数据默认不出本机"
-        try:
-            if asr.available()[0]:
-                _privacy = "本地运行 · 录音转写走云端（不留存音频）"
-        except Exception:
-            pass
-        _html(f"""
-            <div class="side-note">
-              <div style="margin-bottom:4px"><span>模型</span>　<span style="color:#eaf3f1">{_model_label()}</span></div>
-              <div style="margin-bottom:4px"><span>向量</span>　<span style="color:#eaf3f1">{_index_label()}</span></div>
-              <div style="margin-bottom:8px"><span>排序</span>　<span style="color:#eaf3f1">{_rank_label()}</span></div>
-              <div><span class="dot"></span>{_privacy}</div>
-            </div>
-            """)
 
         # 索引异常就明说，不要让用户以为语义检索还在工作
         try:

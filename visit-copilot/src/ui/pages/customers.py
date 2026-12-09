@@ -121,7 +121,7 @@ def _form_edit_customer(c: dict):
 
     st.divider()
     visit_count = db.count_visits(cid)
-    st.caption(f"该客户已有 {visit_count} 条拜访记录，删除客户会一并删除这些记录和简报。")
+    st.caption(f"该客户已有 {visit_count} 条拜访记录，删除客户会一并删除这些记录。")
     confirm = st.checkbox(f"我确认删除「{c['name']}」及其全部记录", key=f"dc_{cid}")
     if st.button("删除该客户", type="secondary", disabled=not confirm, key=f"db_{cid}"):
         index_sync.delete_customer(cid)
@@ -237,7 +237,7 @@ def _visit_frequency(customer: dict) -> None:
     )
     st.caption(
         "经理视图只显示拜访频次。沟通要点、待办原文与原始记录仅归属代表本人可见；"
-        "需要了解执行质量，请在「拜访数量」看频次与覆盖。"
+        "需要了解执行情况，请在「团队看板」查看统计与成员进展。"
     )
 
 

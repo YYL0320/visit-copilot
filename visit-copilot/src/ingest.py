@@ -242,6 +242,35 @@ def ingest_file(path: Path, doc_type: str = "other") -> int:
     return len(pieces)
 
 
+def ingest_file_to_db(path: Path, doc_type: str = "other") -> int:
+    """只写入普通数据库（分块表），不生成向量、不写向量库。
+
+    用于「导入到普通数据库」：内容可留档、可在资料清单里看到，
+    但不参与向量语义检索（关键词检索仍可用）。
+    """
+    path = Path(path)
+    text = _extract_text(path)
+    doc_name = path.name
+
+    pieces: list[tuple[str, str]] = []  # [(page, content)]
+    for heading, content in _split_markdown(text):
+        page = heading or doc_name
+        if doc_type == "faq":
+            pieces += [(page, p) for p in _split_faq(content)]
+        else:
+            pieces += [(page, p) for p in _chunk_text(content)]
+
+    if not pieces:
+        raise ValueError("文档没有解析出任何文本，已保留原有记录")
+
+    texts = [_with_context(doc_name, page, piece) for page, piece in pieces]
+    # 同名文档重新导入：连旧向量一起清掉，避免向量库里留下过期分块
+    index_sync.delete_document(doc_name)
+    for (page, _piece), content in zip(pieces, texts):
+        db.add_chunk(doc_name, doc_type, content, page=page)
+    return len(pieces)
+
+
 def ingest_dir(dir_path: Path, doc_type: str | None = None) -> dict:
     """批量入库目录下全部支持的文件，返回 {文件名: chunk 数}。
 

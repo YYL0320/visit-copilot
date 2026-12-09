@@ -1,14 +1,46 @@
-"""拜访简报组件：渲染、就地编辑、保存、参考历史选择。"""
+"""拜访简报组件：渲染、就地编辑、删除。
+
+简报只在当前会话内存中临时保留，不写入 SQLite 与向量库；关闭应用后自动清除。
+"""
 from __future__ import annotations
 
 import json
+import uuid
+from datetime import datetime
 
 import streamlit as st
 
 from src import db, service
 
-from src.ui.blocks.indexing import brief_index_toggle
 from src.ui.core import _BRIEF_FIELDS, _flash, _grow, _pop_later
+
+# 会话内的临时简报：{customer_id: [brief, ...]}，最新在前
+_TEMP_BRIEFS = "temp_briefs"
+
+
+def _temp_briefs(customer_id: int) -> list[dict]:
+    """当前会话中该客户的临时简报列表（最新在前）。"""
+    store = st.session_state.setdefault(_TEMP_BRIEFS, {})
+    return store.setdefault(int(customer_id), [])
+
+
+def temp_brief_count() -> int:
+    """当前会话累计生成的简报数（首页指标用）。"""
+    return sum(len(v) for v in st.session_state.get(_TEMP_BRIEFS, {}).values())
+
+
+def _new_temp_brief(customer_id: int, data: dict) -> dict:
+    """把模型结果包装成当前会话的临时简报，并放到列表最前。"""
+    brief = {
+        "id": uuid.uuid4().hex,
+        "customer_id": customer_id,
+        "content": json.dumps(data, ensure_ascii=False),
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "updated_at": None,
+    }
+    _temp_briefs(customer_id).insert(0, brief)
+    return brief
+
 
 def _brief_data(brief: dict) -> dict:
     try:
@@ -54,7 +86,7 @@ def _render_brief_content(data: dict):
         )
 
 
-def _brief_edit_keys(key_prefix: str, bid: int) -> tuple[dict[str, str], str]:
+def _brief_edit_keys(key_prefix: str, bid: str) -> tuple[dict[str, str], str]:
     p = f"{key_prefix}_eb{bid}"
     return ({f: f"{p}_{i}" for i, f in enumerate(_BRIEF_FIELDS)}, f"{p}_points")
 
@@ -106,8 +138,8 @@ def _save_brief(brief: dict, key_prefix: str):
     if data.get("_refs"):
         new["_refs"] = data["_refs"]
 
-    db.update_brief(bid, json.dumps(new, ensure_ascii=False))
-    service.sync_brief_chunk(bid)  # 已在向量库里的，改完立刻重建分块
+    brief["content"] = json.dumps(new, ensure_ascii=False)
+    brief["updated_at"] = datetime.now().isoformat(timespec="seconds")
     _pop_later(f"{key_prefix}_eb{bid}")
     st.session_state[f"{key_prefix}_editing"] = None
     _flash("已更新该简报")
@@ -133,14 +165,15 @@ def _history_options(customer_id: int) -> dict[str, int]:
 
 
 def _brief_section(customer: dict, readonly: bool = False):
-    """客户详情 → 拜访简报：选参考记录 + 生成 + 历史简报列表（可改可删）。
+    """客户详情 → 拜访简报：选参考记录 + 生成 + 当前会话的简报列表（可改可删）。
 
-    readonly=True（地区经理审阅视角）：只展示已有简报，不提供生成与修改入口。
+    简报只临时保留在当前会话中，不写数据库、不进向量库，关闭应用即清除。
+    readonly=True（地区经理审阅视角）：只展示本会话已有的简报，不提供生成入口。
     """
     key = "cbr"
 
     if readonly:
-        st.caption("经理视角：这里只展示代表已生成的简报，不提供重新生成。")
+        st.caption("经理视角：简报只在生成它的当前会话中临时保留，关闭应用后自动清除。")
     else:
         options = _history_options(customer["id"])
         picked: list[str] = []
@@ -164,20 +197,21 @@ def _brief_section(customer: dict, readonly: bool = False):
             if "error" in result:
                 st.error(result["error"])
             else:
-                st.session_state[f"{key}_expand"] = result.get("brief_id")
+                brief = _new_temp_brief(customer["id"], result["brief"])
+                st.session_state[f"{key}_expand"] = brief["id"]
                 _flash(
-                    "简报已生成并保存"
+                    "简报已生成（仅临时保留，关闭应用后自动清除）"
                     + (f"（参考了 {len(ids) or min(3, db.count_visits(customer['id']))} 条拜访记录）" if options else "")
                 )
                 st.rerun()
-        c2.caption("简报会自动保存到下方列表，展开后可原地修改或删除。")
+        c2.caption("简报只在本次会话临时保留，关闭应用后自动清除；展开后可原地修改或删除。")
 
-    briefs = db.list_briefs(customer["id"])
+    briefs = _temp_briefs(customer["id"])
     if not briefs:
         st.caption("暂无简报。")
         return
 
-    st.write(f"共 **{len(briefs)}** 份简报（最新在前）。")
+    st.write(f"共 **{len(briefs)}** 份简报（最新在前，仅当前会话有效）。")
     edit_key = f"{key}_editing"
 
     for b in briefs:
@@ -203,8 +237,6 @@ def _brief_section(customer: dict, readonly: bool = False):
             st.divider()
             if readonly:
                 continue
-            brief_index_toggle(bid, key)
-            st.divider()
             b1, b2, b3, b4 = st.columns([1, 1, 1.2, 1])
             if editing:
                 if b1.button("💾 保存修改", type="primary", key=f"{key}_save_{bid}"):
@@ -220,11 +252,7 @@ def _brief_section(customer: dict, readonly: bool = False):
                     st.rerun()
             cf = b3.checkbox("确认删除", key=f"{key}_delc_{bid}")
             if b4.button("🗑️ 删除", key=f"{key}_del_{bid}", disabled=not cf):
-                try:
-                    service.unindex_brief(bid)  # 先移出向量库，再删记录
-                except Exception:
-                    pass
-                db.delete_brief(bid)
+                briefs[:] = [x for x in briefs if x["id"] != bid]
                 st.session_state[edit_key] = None
                 _flash("已删除该简报")
                 st.rerun()

@@ -1,7 +1,7 @@
 """数据库：用业务视角看数据，并把「普通数据」和「向量库」分开。
 
 两个页签：
-- **业务数据**  你录入的东西（客户 / 拜访 / 简报 / 对话 / 设置）。列名中文化，
+- **业务数据**  你录入的东西（客户 / 拜访 / 对话 / 设置）。列名中文化，
   关联字段翻成人名，不出现 customer_id 这类内部字段。这是唯一真相源。
 - **向量库**    AI 检索用的索引副本。按「公共知识库 / 客户画像 / 拜访纪要」分组，
   不出现 doc_name、doc_type、vec 这些术语。
@@ -9,8 +9,6 @@
 最底下的「开发者视图」保留原始表和只读 SQL，排查问题时用。
 """
 from __future__ import annotations
-
-import json
 
 import streamlit as st
 
@@ -73,36 +71,6 @@ def _fmt_time(s) -> str:
     return t or "—"
 
 
-def _brief_summary(content, n: int = 44) -> str:
-    """简报正文是 JSON，取「本次沟通目标」作为摘要；解析失败就截原文。
-
-    简报是**拜访前**生成的，字段是「客户关注点 / 历史遗留问题 / 本次沟通目标 /
-    禁忌提醒 / 建议开场 / 可引用资料要点」，最能代表一份简报的是沟通目标。
-    """
-    try:
-        d = json.loads(content or "")
-    except (ValueError, TypeError):
-        return _cut(content, n)
-
-    if isinstance(d, dict):
-        for key in ("本次沟通目标", "沟通目标", "客户关注点", "要点", "summary"):
-            v = d.get(key)
-            if isinstance(v, list) and v:
-                return _cut("；".join(str(x) for x in v), n)
-            if isinstance(v, str) and v.strip():
-                return _cut(v, n)
-        for k, v in d.items():  # 兜底：取第一个有内容的业务字段
-            if k.startswith("_"):
-                continue
-            if isinstance(v, list) and v:
-                return _cut("；".join(str(x) for x in v), n)
-            if isinstance(v, str) and v.strip():
-                return _cut(v, n)
-    if isinstance(d, list) and d:
-        return _cut("；".join(str(x) for x in d), n)
-    return _cut(str(d), n)
-
-
 def _setting_display(key: str, value) -> str:
     """把 setting 的值翻成中文，别让人猜 bge / chroma 是什么。"""
     v = (value or "").strip()
@@ -138,7 +106,6 @@ def _tab_business() -> None:
                     "归属代表": c.get("owner_name") or "未分配",
                     "关注点": (c.get("focus") or "").replace(",", "、"),
                     "拜访": c.get("visit_count", 0),
-                    "简报": c.get("brief_count", 0),
                     "待办": c.get("pending_todos", 0),
                     "最近拜访": c.get("last_visit") or "—",
                 }
@@ -173,24 +140,6 @@ def _tab_business() -> None:
         )
     else:
         st.info("还没有拜访记录。去「拜访复盘」记一条。")
-
-    briefs = db.list_all_briefs()
-    st.markdown(f"**拜访简报 · {len(briefs)} 份**")
-    if briefs:
-        st.dataframe(
-            [
-                {
-                    "客户": b.get("customer_name") or "（客户已删除）",
-                    "生成时间": _fmt_time(b.get("created_at")),
-                    "内容摘要": _brief_summary(b.get("content")),
-                }
-                for b in briefs
-            ],
-            width="stretch",
-            hide_index=True,
-        )
-    else:
-        st.info("还没有简报。在「客户档案」里生成一份。")
 
     sessions = db.list_chat_sessions()
     st.markdown(f"**智能问答历史 · {len(sessions)} 段对话**")
@@ -363,31 +312,6 @@ def _tab_vector() -> None:
         st.info(
             f"还没有拜访纪要入库。你有 {total} 条拜访记录，其中 {pending} 条未加入 —— "
             "去「我的数据 → 向量数据库 → 拜访纪要」点「加入」，也可以整类批量加入。"
-        )
-
-    # ---- 拜访简报 ----
-    brief_chunks = [c for c in chunks if c.get("doc_type") == "brief"]
-    st.markdown(f"**拜访简报 · {len(brief_chunks)} 条**")
-    st.caption("派生自拜访简报，同样要人工点「加入向量库」才写入；简报原件仍在业务库里。")
-    if brief_chunks:
-        st.dataframe(
-            [
-                {
-                    "来源": c.get("doc_name") or "",
-                    "小节": c.get("page") or "—",
-                    "内容": _cut(c.get("content"), 90),
-                }
-                for c in brief_chunks
-            ],
-            width="stretch",
-            hide_index=True,
-        )
-    else:
-        total_b = db.count_briefs()
-        pending_b = max(total_b - len(db.indexed_brief_ids()), 0)
-        st.info(
-            f"还没有简报入库。你有 {total_b} 份简报，其中 {pending_b} 份未加入 —— "
-            "去「我的数据 → 向量数据库 → 拜访简报」点「加入」。"
         )
 
 
